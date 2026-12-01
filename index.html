@@ -1,0 +1,2214 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<!-- @file index.html | 全部样式与 DOM 骨架 | 见 .agents/MAP.md -->
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>曲率启动 · Curvature Start</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #cfd9df; }
+  body { font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; -webkit-font-smoothing: antialiased; }
+  #view { display: block; width: 100vw; height: 100vh; }
+
+  .hud { position: fixed; pointer-events: none; user-select: none; }
+
+  /*
+   * 左下角状态条: 油量与车体结构.
+   * 放在速度读数上面, 因为 还能不能加速 比 现在多快 更需要一眼看到.
+   */
+  #vitals {
+    left: 28px; bottom: 96px; width: 196px;
+    display: flex; flex-direction: column; gap: 6px;
+    color: #16212b;
+  }
+  #vitals .v { display: flex; align-items: center; gap: 7px; }
+  #vitals .v > span {
+    font-size: 10px; font-weight: 600; letter-spacing: .1em;
+    opacity: .55; width: 28px; flex: 0 0 auto;
+  }
+  #vitals .v .bar { flex: 1; height: 4px; background: rgba(22,33,43,.14); }
+  #vitals .v b {
+    font-size: 10px; font-weight: 600; opacity: .6;
+    font-variant-numeric: tabular-nums; width: 34px; text-align: right; flex: 0 0 auto;
+  }
+  #fuelBar { background: #c08a2e; }
+  #hullBar { background: #3d7a52; }
+  /*
+   * 曲率槽. 三条里唯一一条 只有它自己会亮 的槽:
+   * 满了整条泛紫光, 曲率态里变成倒计时. 
+   */
+  #vitals .v.curve .bar { height: 5px; }
+  #curveBar { background: #5b5a70; transition: background .18s ease; }
+  #vitals .v.curve.ready .bar { box-shadow: 0 0 7px rgba(139, 107, 255, .55); }
+  #vitals .v.curve.ready b { color: #5b3fc0; opacity: 1; }
+  #vitals .v.curve.on span, #vitals .v.curve.on b { color: #4a2fa0; opacity: 1; }
+  @keyframes curvePulse {
+    0%, 100% { box-shadow: 0 0 5px rgba(139, 107, 255, .35); }
+    50% { box-shadow: 0 0 12px rgba(139, 107, 255, .8); }
+  }
+  #vitals .v.curve.ready .bar { animation: curvePulse 1.6s ease-in-out infinite; }
+
+  #gauge {
+    left: 28px; bottom: 26px;
+    display: flex; align-items: flex-end; gap: 8px;
+    color: #16212b;
+    text-shadow: 0 1px 0 rgba(255,255,255,.45);
+  }
+  #speed {
+    font-size: 54px; font-weight: 600; line-height: .9;
+    font-variant-numeric: tabular-nums; letter-spacing: -1px;
+  }
+  #gauge .unit { font-size: 13px; font-weight: 500; opacity: .62; margin-bottom: 7px; letter-spacing: .06em; }
+
+  #hint {
+    left: 50%; bottom: 26px; transform: translateX(-50%);
+    font-size: 13px; color: #16212b; opacity: .72;
+    background: rgba(255,255,255,.42);
+    padding: 7px 15px; border-radius: 999px;
+    backdrop-filter: blur(6px);
+    transition: opacity 1.2s ease;
+    white-space: nowrap;
+  }
+  #hint.fade { opacity: 0; }
+  #hint kbd {
+    font: inherit; font-weight: 600;
+    background: rgba(22,33,43,.1); border-radius: 4px; padding: 1px 5px; margin: 0 1px;
+  }
+
+  /*
+   * 驾驶态的信息卡. 与拼装面板共用一套观感, 但独立于 #buildUI 的显示开关.
+   *
+   * 底色给了 55% 不透明度 (即 45% 透明). 75% 透明时, 亮天空底下白字几乎糊成一片,
+   * 血条与弹药读数都要靠 猜; 55% 是 既看得见战况, 又不丢可读性 的那条线.
+   * 配一层更重的毛玻璃, 让背后的画面变成色块而不是噪点 —— 文字边缘才立得住.
+   */
+  #roster, #weapon, #status {
+    background: rgba(247, 250, 252, .55);
+    border: 1px solid rgba(24, 34, 44, .1);
+    border-radius: 10px;
+    backdrop-filter: blur(10px);
+    box-shadow: 0 4px 16px rgba(16, 26, 36, .08);
+    padding: 10px 12px;
+    color: #16212b;
+  }
+
+  /*
+   * 名册.
+   *
+   * 一行一个车手: 队色块 + 名字 + 一个读数, 下面两条细条 (人 / 车).
+   * 宽度比原来的对手面板多 28px: 四个人的名字要放得下, 而多出来的那一点
+   * 不会碰到右侧的场边 —— 原面板本来就有 22px 的边距.
+   */
+  #roster { right: 22px; top: 20px; width: 236px; }
+  #roster .top {
+    display: flex; align-items: baseline; justify-content: space-between;
+    font-size: 12px; letter-spacing: .06em;
+  }
+  #roster .top .name { font-weight: 700; opacity: .72; }
+  #roster .clock {
+    font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums;
+    letter-spacing: .02em;
+  }
+  #rosterRows { display: flex; flex-direction: column; margin-top: 3px; }
+  .rrow {
+    display: grid; grid-template-columns: 8px 1fr auto;
+    column-gap: 6px; row-gap: 3px; align-items: center;
+    padding: 4px 4px 5px; border-bottom: 1px solid rgba(22, 33, 43, .07);
+    border-radius: 6px;
+  }
+  .rrow:last-child { border-bottom: none; }
+  .rrow .dot { width: 7px; height: 7px; border-radius: 2px; align-self: start; margin-top: 4px; }
+  .rrow .nm {
+    font-size: 12px; font-weight: 600; letter-spacing: .01em;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .rrow .sc {
+    font-size: 12px; font-variant-numeric: tabular-nums; opacity: .78;
+    min-width: 30px; text-align: right;
+  }
+  .rrow .rbars {
+    grid-column: 1 / 4;
+    display: grid; grid-template-columns: 11px 1fr;
+    column-gap: 5px; row-gap: 2px; align-items: center;
+  }
+  .rrow .rbars .rl {
+    font-size: 9px; line-height: 1; opacity: .5; letter-spacing: .02em;
+    text-align: center;
+  }
+  .rrow .rb { grid-column: 2; height: 3px; border-radius: 2px; background: rgba(22, 33, 43, .12); overflow: hidden; }
+  .rrow .rb i {
+    display: block; height: 100%; width: 100%; border-radius: 2px;
+    transition: width .12s linear, background .2s ease;
+  }
+  /* 自己那一行加一层淡底: 四个人同屏时, 找 我在哪 不该靠记名字 */
+  .rrow.mine { background: rgba(74, 127, 174, .1); }
+  .rrow.mine .nm { color: #0e1a24; }
+  .rrow.dead { opacity: .42; }
+  /*
+   * 六座局把名册压紧一档.
+   *
+   * 六行按四行的行高会顶到 车体 面板上, 而名册本来就是 一眼扫过 的东西,
+   * 压掉两像素内边距与 1 像素字高比换一栏字号更划算 —— 名字仍然读得清.
+   */
+  #roster.dense .rrow { padding: 2px 4px 3px; row-gap: 2px; }
+  #roster.dense .rrow .nm, #roster.dense .rrow .sc { font-size: 11px; }
+  #roster.dense .rrow .rb { height: 2px; }
+  #roster.dense .rrow .rbars .rl { font-size: 8px; }
+  #roster .foot {
+    margin-top: 5px; font-size: 10.5px; letter-spacing: .04em; opacity: .55;
+  }
+
+  .bar { height: 5px; border-radius: 3px; background: rgba(22, 33, 43, .13); overflow: hidden; }
+  .bar i {
+    display: block; height: 100%; width: 100%;
+    background: #3d7a52; border-radius: 3px;
+    transition: width .1s linear, background .2s ease;
+  }
+
+  /*
+   * 车体状态图. 接在名册下面: 上面是 场上所有人还剩多少, 下面是 自己这台
+   * 还剩哪几块, 眼睛不用来回找.
+   */
+  #status { right: 22px; top: 202px; width: 208px; }
+
+  /*
+   * 未配对警告.
+   *
+   * 与右上角那两块面板同宽, 贴在图下面. 只在真有 没接线的动力组物品 时出现,
+   * 于是它一出现就一定是 有事要你处理, 不会变成常驻噪音.
+   */
+  #powWarn {
+    display: none; align-items: center; gap: 6px;
+    margin-top: 8px; padding: 5px 8px; border-radius: 7px;
+    font-size: 10.5px; line-height: 1.4; letter-spacing: .02em; color: #8f2f1f;
+    background: rgba(176, 58, 43, .1);
+    border: 1px solid rgba(176, 58, 43, .26);
+  }
+  #powWarn.on { display: flex; }
+  #powWarn b { font-weight: 700; }
+  #status .st-top {
+    display: flex; align-items: baseline; justify-content: space-between;
+    font-size: 11px; letter-spacing: .06em; opacity: .62;
+  }
+  #status .st-top b {
+    font-size: 15px; font-weight: 600; opacity: 1;
+    font-variant-numeric: tabular-nums;
+  }
+  #status svg { display: block; width: 100%; height: auto; margin: 6px 0 4px; }
+  /*
+   * 脚注三项: 机动, 武器构成, 车轮. 装三炮时 武器 一项会变成 穿1炸1机1,
+   * 于是一项要能整体换行, 而不是把 机动 拆成 机 和 动 两行.
+   */
+  #status .st-foot {
+    display: flex; flex-wrap: wrap; align-items: baseline;
+    gap: 2px 8px; font-size: 9.5px; letter-spacing: .02em; opacity: .62;
+  }
+  #status .st-foot i { font-style: normal; white-space: nowrap; }
+  #status .st-foot b {
+    font-weight: 600; opacity: .95; margin-left: 3px;
+    font-variant-numeric: tabular-nums;
+  }
+  #status .st-foot i:last-of-type { margin-left: auto; }
+
+  /*
+   * 武器面板. 一辆车可以同时装三种炮, 于是这里是一条炮位一行:
+   * 名字 冷却条 剩余弹药. 打掉的那一门整行变灰, 一眼就知道少了一条通道.
+   */
+  #weapon { right: 22px; bottom: 56px; width: 208px; }
+  #weapon .wrow {
+    display: flex; align-items: center; gap: 8px;
+    padding: 4px 0;
+  }
+  #weapon .wrow + .wrow { border-top: 1px solid rgba(24, 34, 44, .08); }
+  #weapon .wrow .n {
+    width: 34px; flex: 0 0 auto;
+    font-size: 11px; font-weight: 700; letter-spacing: .06em; opacity: .75;
+  }
+  #weapon .wrow .bar { flex: 1; height: 4px; margin: 0; }
+  #weapon .wrow .bar i { background: #2f74bd; width: 0%; }
+  #weapon .wrow .a {
+    width: 36px; flex: 0 0 auto; text-align: right;
+    font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums;
+  }
+  /*
+   * 引擎键位角标.
+   * 每一门炮由 它挂的那台引擎的键 点火, 所以键位必须写在炮名旁边 ——
+   * 玩家在战场上没法回头去看 车库里的接线图.
+   */
+  #weapon .wrow .k {
+    flex: 0 0 auto; font-style: normal; font-size: 9px; font-weight: 700;
+    padding: 1px 4px; border-radius: 4px; letter-spacing: 0;
+    background: rgba(47,116,189,.16); color: #1d5a99;
+  }
+  /* 未接线: 那一门永远不响, 整行压暗并标一个 断 */
+  #weapon .wrow.unlinked { opacity: .45; }
+  #weapon .wrow.unlinked .k { background: rgba(176,58,43,.16); color: #a03227; }
+  /*
+   * 每一门炮的操作行: 开关 + 仰角滑条.
+   *
+   * 放在弹药行下面而不是旁边: 208px 宽的一行塞不下 名字 进度条 弹药 开关 滑条,
+   * 挤在一起会让滑条短到只有几十像素, 拖起来是种折磨.
+   *
+   * pointer-events 必须显式打开: .hud 整体是 none, 否则 HUD 会吃掉鼠标.
+   */
+  #weapon .wctl {
+    display: flex; align-items: center; gap: 7px;
+    padding: 0 0 5px; pointer-events: auto;
+  }
+  #weapon .wctl .sw {
+    flex: 0 0 auto; font: inherit; font-size: 10px; font-weight: 700;
+    padding: 2px 7px; border-radius: 5px; cursor: pointer;
+    border: 1px solid rgba(24,34,44,.18);
+    background: rgba(22,33,43,.06); color: #5a6772;
+    letter-spacing: .04em;
+  }
+  #weapon .wctl .sw.on {
+    background: rgba(47,116,189,.16); border-color: rgba(47,116,189,.5); color: #1d5a99;
+  }
+  /*
+   * 并进弹药行的开关 (不调仰角的那几门炮).
+   *
+   * 比 .wctl 里的同款小一号, 因为它现在与 名字 / 弹量 挤在同一行;
+   * 高只有 15px, 于是那一行不会被它撑高.
+   */
+  #weapon .wrow .sw.inline {
+    flex: 0 0 auto; font: inherit; font-size: 9px; font-weight: 700;
+    padding: 0 5px; line-height: 15px; border-radius: 4px; cursor: pointer;
+    border: 1px solid rgba(24,34,44,.18);
+    background: rgba(22,33,43,.06); color: #5a6772;
+    letter-spacing: .02em;
+  }
+  #weapon .wrow .sw.inline.on {
+    background: rgba(47,116,189,.16); border-color: rgba(47,116,189,.5); color: #1d5a99;
+  }
+  #weapon .wctl .elev {
+    flex: 1; min-width: 40px; accent-color: #2f74bd; height: 12px;
+    /* 竖着拖动会更直观, 但 HUD 太矮; 横条配一行度数也能读懂 */
+    cursor: ew-resize;
+  }
+  #weapon .wctl .deg {
+    flex: 0 0 30px; text-align: right; font-size: 10px;
+    font-variant-numeric: tabular-nums; opacity: .62;
+  }
+  #weapon .wrow.empty .a { color: #b03a2b; }
+  /* 过热: 名字也变红, 于是 冷却中的 与 锁死的 不只是进度条的区别 */
+  #weapon .wrow.over .n { color: #b03a2b; }
+  /* 推进那一条与炮位分开: 它没有弹种, 只有一池热量 */
+  #weapon .wrow.boost { border-top: 1px solid rgba(24, 34, 44, .16); margin-top: 2px; }
+  #weapon .wrow.boost .n { color: #a8551f; }
+  /* 关掉的炮整行压暗: 一眼看得出哪几门在响 */
+  #weapon .wrow.off { opacity: .42; }
+  #weapon .wrow.dead { opacity: .32; }
+  #weapon .wrow.dead .n { text-decoration: line-through; }
+  /* 曲率态: 炮闩锁死. 面板上直接写一个 锁, 免得玩家以为卡了 */
+  #weapon .wrow.locked { opacity: .5; }
+  #weapon .wrow.locked .n::after {
+    content: '锁'; margin-left: 3px; font-size: 9px;
+    color: #6b47d8; letter-spacing: 0;
+  }
+
+  #hitmark {
+    position: fixed; left: 50%; top: 50%; z-index: 5;
+    width: 30px; height: 30px; margin: -15px 0 0 -15px;
+    pointer-events: none; opacity: 0;
+    transition: opacity .1s ease;
+  }
+  #hitmark i {
+    position: absolute; inset: 0;
+    border: 2px solid #fff; border-radius: 50%;
+    box-shadow: 0 0 6px rgba(0, 0, 0, .55);
+    opacity: .85;
+  }
+  #hitmark i:nth-child(2) { inset: 11px; background: #fff; border: 0; }
+
+  #toast {
+    left: 50%; top: 78px; transform: translateX(-50%);
+    font-size: 13px; font-weight: 600; letter-spacing: .04em;
+    padding: 8px 18px; border-radius: 999px;
+    background: rgba(22, 33, 43, .84); color: #f2f6f9;
+    opacity: 0; transition: opacity .28s ease;
+    white-space: nowrap;
+  }
+  #toast.on { opacity: 1; }
+
+  #impact {
+    position: fixed; inset: 0; z-index: 4; pointer-events: none;
+    opacity: 0;
+    background: radial-gradient(ellipse at center, rgba(198,46,32,0) 34%, rgba(186,38,26,.92) 100%);
+  }
+
+  #credit {
+    position: fixed; right: 26px; bottom: 14px; z-index: 6;
+    font-size: 10px; letter-spacing: .04em;
+    color: #16212b; opacity: .38;
+    pointer-events: none; user-select: none;
+  }
+
+  #loading {
+    position: fixed; inset: 0; z-index: 10;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background: #e9eef1; color: #16212b;
+    transition: opacity .5s ease;
+  }
+  #loading.hidden { opacity: 0; pointer-events: none; }
+  #loading h1 { font-size: 26px; font-weight: 500; letter-spacing: .12em; }
+  #loading p { font-size: 13px; opacity: .5; margin-top: 10px; letter-spacing: .05em; }
+  #loading .err { max-width: 80vw; text-align: left; }
+  #loading .err pre { font-size: 12px; opacity: .7; margin-top: 10px; white-space: pre-wrap; }
+
+  /* ================= 拼装界面 ================= */
+
+  #buildUI { display: none; }
+  body.building #buildUI { display: block; }
+  body.building #vitals,
+  body.building #gauge,
+  body.building #range,
+  body.building #hint,
+  body.building #roster,
+  body.building #status,
+  body.building #weapon,
+  body.building #hitmark,
+  body.building #toast,
+  body.building #credit { display: none; }
+
+  /*
+   * 主页态: 所有游戏内 UI 一律收掉.
+   * 主页是 画面 + 菜单, 多了任何一个血条或油量条都会让背景的车辆特写变成
+   * "游戏截图加了一层菜单", 而不是一张主页.
+   */
+  body.home #vitals,
+  body.home #gauge,
+  body.home #hint,
+  body.home #roster,
+  body.home #status,
+  body.home #weapon,
+  body.home #hitmark,
+  body.home #toast,
+  body.home #credit,
+  body.home #buildUI { display: none; }
+
+  /*
+   * 胜利运镜.
+   *
+   * 特写期间把战斗 HUD 全部收掉: 镜头已经在讲 谁赢了, 这时候还挂着
+   * 弹药条与对手血条, 画面就变成了 截图加一层面板.
+   * 结算面板弹出时会摘掉这个 class, HUD 与结果卡一起回来.
+   */
+  body.cinema #vitals,
+  body.cinema #gauge,
+  body.cinema #hint,
+  body.cinema #roster,
+  body.cinema #status,
+  body.cinema #weapon,
+  body.cinema #range,
+  body.cinema #toast { display: none; }
+
+  #buildUI .panel {
+    position: fixed; z-index: 5;
+    background: rgba(247, 250, 252, .82);
+    border: 1px solid rgba(24, 34, 44, .12);
+    border-radius: 10px;
+    backdrop-filter: blur(10px);
+    box-shadow: 0 6px 22px rgba(16, 26, 36, .1);
+    user-select: none;
+  }
+
+  #palette {
+    left: 22px; top: 50%; transform: translateY(-50%);
+    padding: 8px; display: flex; flex-direction: column; gap: 2px;
+    width: 170px;
+    max-height: 84vh; overflow-y: auto;
+  }
+  #palette::-webkit-scrollbar { width: 5px; }
+  #palette::-webkit-scrollbar-thumb {
+    background: rgba(22,33,43,.18); border-radius: 3px;
+  }
+  #palette .head {
+    font-size: 10px; font-weight: 700; letter-spacing: .14em;
+    color: #16212b; opacity: .45; padding: 8px 6px 4px;
+  }
+  #palette .head:first-child { padding-top: 2px; }
+  #palette button {
+    display: flex; align-items: center; gap: 8px;
+    border: 0; background: transparent; cursor: pointer;
+    padding: 5px 8px; border-radius: 7px;
+    font: inherit; font-size: 12.5px; color: #16212b; text-align: left;
+    transition: background .12s ease;
+  }
+  #palette button:hover { background: rgba(22, 33, 43, .07); }
+  #palette button.active { background: rgba(47, 116, 189, .16); box-shadow: inset 0 0 0 1px rgba(47,116,189,.35); }
+  #palette button i {
+    width: 15px; height: 15px; border-radius: 3px; flex: 0 0 auto;
+    box-shadow: inset 0 0 0 1px rgba(0,0,0,.18);
+  }
+  #palette button .n {
+    flex: 1; min-width: 0;
+    /* 五字的 火箭推进器 加价格正好卡在栏宽上, 不压住就会换行 */
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  #palette button .m {
+    font-size: 10px; opacity: .5; font-variant-numeric: tabular-nums;
+  }
+
+  #stats {
+    right: 22px; top: 22px; padding: 11px 14px; width: 196px;
+    font-size: 12px; color: #16212b;
+  }
+  #stats .row {
+    display: flex; justify-content: space-between; align-items: baseline;
+    padding: 3px 0;
+  }
+  #stats .row span { opacity: .58; }
+  #stats .row b { font-weight: 600; font-variant-numeric: tabular-nums; }
+  #stats .issues {
+    margin-top: 8px; padding-top: 8px;
+    border-top: 1px solid rgba(24,34,44,.1);
+    font-size: 11px; line-height: 1.55; color: #b03a2b;
+  }
+  #stats .issues.ok { color: #3d7a52; }
+  /* 能开但有问题: 未接线的动力组物品. 橙色, 不拦 试驾 */
+  #stats .issues.warn { color: #a5721f; }
+
+  /*
+   * 造价.
+   * 放在统计面板最上面, 因为它是 这台车进不进得了这一场 的唯一判据.
+   * 进度条把 离上限还有多远 画出来 —— 数字说 花了多少, 条子说 还剩多少.
+   */
+  #stats .cost {
+    padding-bottom: 9px; margin-bottom: 7px;
+    border-bottom: 1px solid rgba(24,34,44,.1);
+  }
+  #stats .cost .top { display: flex; align-items: center; gap: 6px; }
+  #stats .cost .lb { font-size: 10.5px; letter-spacing: .12em; opacity: .5; }
+  #stats .cost b {
+    font-size: 21px; font-weight: 700; line-height: 1;
+    font-variant-numeric: tabular-nums;
+  }
+  #stats .cost .tier {
+    /* 紧跟数字, 不要 margin-left:auto —— 推到最右边会让徽章孤零零贴着边缘 */
+    margin-left: 2px; font-size: 10px; font-weight: 700; letter-spacing: .06em;
+    padding: 2.5px 8px; border-radius: 20px;
+  }
+  #stats .cost .bar {
+    height: 4px; margin: 8px 0 5px; border-radius: 2px;
+    background: rgba(22,33,43,.09); overflow: hidden;
+  }
+  #stats .cost .bar i {
+    display: block; height: 100%; width: 0; border-radius: 2px;
+    transition: width .2s ease;
+  }
+  #stats .cost .note { font-size: 10px; opacity: .45; letter-spacing: .02em; }
+  /* 超了本场上限: 这一行是全面板唯一需要变红的地方 */
+  #stats .cost .note.bad { color: #8a2f26; opacity: 1; font-weight: 600; }
+  #stats .cost[data-tier="light"] b { color: #2f6444; }
+  #stats .cost[data-tier="light"] .tier { color: #2f6444; background: rgba(61,122,82,.12); }
+  #stats .cost[data-tier="light"] .bar i { background: #3d7a52; }
+  #stats .cost[data-tier="standard"] b { color: #1b4f80; }
+  #stats .cost[data-tier="standard"] .tier { color: #1b4f80; background: rgba(47,116,189,.13); }
+  #stats .cost[data-tier="standard"] .bar i { background: #2f74bd; }
+  #stats .cost[data-tier="heavy"] b { color: #8a5a1c; }
+  #stats .cost[data-tier="heavy"] .tier { color: #8a5a1c; background: rgba(178,120,32,.14); }
+  #stats .cost[data-tier="heavy"] .bar i { background: #b2782a; }
+  #stats .cost[data-tier="over"] b { color: #8a2f26; }
+  #stats .cost[data-tier="over"] .tier { color: #8a2f26; background: rgba(176,58,43,.13); }
+  #stats .cost[data-tier="over"] .bar i { background: #b03a2b; }
+
+  /* 组件栏的单价. 涨价那一档换成橙色: 它是 再放一件要更贵 的提示 */
+  #palette button .m.up { color: #a5721f; opacity: .95; font-weight: 600; }
+
+  /*
+   * 造价菜单.
+   *
+   * 与统计面板同一个位置, 打开时顶掉统计面板 —— 两块都贴右上角,
+   * 并排会挤成一列数字, 而它们回答的是同一个问题 (这台车什么样), 不该同屏.
+   */
+  #stats.off { display: none; }
+  #costPanel {
+    right: 22px; top: 22px; width: 288px; max-height: 84vh;
+    display: none; flex-direction: column; padding: 0;
+    font-size: 12px; color: #16212b;
+  }
+  #costPanel.on { display: flex; }
+  #costPanel .cp-head {
+    display: flex; align-items: baseline; gap: 8px;
+    padding: 11px 14px 9px; border-bottom: 1px solid rgba(24,34,44,.1);
+  }
+  #costPanel .cp-head span { font-size: 10.5px; letter-spacing: .16em; opacity: .55; }
+  #costPanel .cp-head b { font-size: 22px; font-variant-numeric: tabular-nums; }
+  #costPanel .cp-head .u { font-size: 10.5px; opacity: .45; }
+  #costPanel .cp-head button {
+    margin-left: auto; font: inherit; font-size: 11px; cursor: pointer;
+    color: #16212b; background: rgba(22,33,43,.07); border: 0;
+    border-radius: 6px; padding: 4px 10px;
+  }
+  #costPanel .cp-head button:hover { background: rgba(22,33,43,.13); }
+  #costPanel .cp-groups { display: flex; flex-wrap: wrap; gap: 6px; padding: 9px 14px 4px; }
+  #costPanel .cp-g {
+    font-size: 10.5px; padding: 2.5px 8px; border-radius: 20px;
+    background: rgba(22,33,43,.06); color: #3a4a56;
+  }
+  #costPanel .cp-g.up { color: #8a5a1c; background: rgba(178,120,32,.15); }
+  #costPanel .cp-list { overflow-y: auto; padding: 4px 8px 8px; }
+  #costPanel .cp-row {
+    display: flex; align-items: baseline; gap: 8px;
+    padding: 5px 6px; border-radius: 6px;
+  }
+  #costPanel .cp-row:nth-child(odd) { background: rgba(22,33,43,.03); }
+  #costPanel .cp-row .nm { flex: 1; }
+  #costPanel .cp-row .ct {
+    opacity: .45; font-size: 10.5px; font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  #costPanel .cp-row .ct small { font-size: 9.5px; opacity: .8; margin-left: 3px; }
+  #costPanel .cp-row .pr {
+    min-width: 42px; text-align: right; font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  #costPanel .cp-row.up .pr { color: #8a5a1c; }
+  #costPanel .cp-empty { padding: 20px 10px; text-align: center; opacity: .45; font-size: 11.5px; }
+  #costPanel .cp-foot { padding: 10px 14px 12px; border-top: 1px solid rgba(24,34,44,.1); }
+  #costPanel .cp-tierline { display: flex; align-items: baseline; gap: 8px; margin-bottom: 5px; }
+  #costPanel .cp-tierline b { font-size: 13px; }
+  #costPanel .cp-tierline span { font-size: 11px; opacity: .55; }
+  #costPanel .cp-note { font-size: 10.5px; line-height: 1.65; opacity: .55; }
+  #costPanel .cp-note.bad { color: #8a2f26; opacity: 1; }
+
+  #buildBar {
+    left: 50%; bottom: 24px; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 10px;
+    padding: 9px 11px;
+  }
+  #buildBar .keys {
+    font-size: 11px; color: #16212b; opacity: .55;
+    padding: 0 8px 0 4px;
+  }
+  #buildBar .keys b { opacity: 1; font-weight: 700; }
+  #buildBar kbd, #buildTip kbd {
+    font: inherit; font-weight: 600;
+    background: rgba(22,33,43,.1); border-radius: 4px; padding: 1px 5px; margin: 0 1px;
+  }
+
+  /*
+   * 选中卡. 只在建造器选中了某一块时出现, 贴在底部横幅上方.
+   * 它是编辑态的入口: 选中的零件名, 它的职能说明, 以及 转动/删除 两个动作.
+   */
+  #selectCard {
+    left: 50%; bottom: 96px; transform: translateX(-50%);
+    display: none; flex-direction: column; gap: 6px;
+    padding: 9px 12px; min-width: 214px;
+    font-size: 12px; color: #16212b;
+  }
+  #selectCard .sel-top { font-size: 13px; font-weight: 700; }
+  #selectCard .sel-info { font-size: 10.5px; opacity: .6; line-height: 1.35; }
+  #selectCard .sel-btns { display: flex; gap: 6px; margin-top: 2px; }
+  #selectCard button {
+    flex: 1; border: 1px solid rgba(24,34,44,.12);
+    background: rgba(22,33,43,.07); color: #16212b;
+    border-radius: 7px; padding: 5px 8px; cursor: pointer;
+    font: inherit; font-size: 11.5px; transition: background .12s ease;
+  }
+  #selectCard button:hover { background: rgba(22,33,43,.13); }
+  #selectCard button.danger { color: #a03227; border-color: rgba(160,50,39,.28); }
+  #selectCard button.danger:hover { background: rgba(160,50,39,.12); }
+  #selectCard .sel-size {
+    display: none; align-items: center; gap: 8px;
+    font-size: 11px; opacity: .8; padding: 1px 0 2px;
+  }
+  #selectCard .sel-size .lbl { flex: 0 0 auto; }
+  #selectCard .sel-size input[type=range] { flex: 1; accent-color: #2f74bd; }
+  #selectCard .sel-size b { flex: 0 0 14px; text-align: right; font-variant-numeric: tabular-nums; }
+  #selectCard .sel-colors { display: none; gap: 5px; padding: 1px 0 2px; flex-wrap: wrap; }
+  #selectCard .sel-colors button {
+    flex: 0 0 auto; width: 20px; height: 20px; padding: 0;
+    border-radius: 5px; border: 2px solid transparent;
+    box-shadow: inset 0 0 0 1px rgba(0,0,0,.18);
+  }
+  #selectCard .sel-colors button.on { border-color: #2f74bd; }
+  /*
+   * 动力组接线行.
+   *
+   * 引擎与动力组物品才会出现: 一行状态 + 配对/取消配对.
+   * 配对按钮是强调色 —— 它是这个面板上唯一"会改变车能不能用"的动作,
+   * 转动与删除都只是形状与存在与否.
+   */
+  #selectCard .sel-bind {
+    display: none; align-items: center; gap: 6px;
+    padding: 3px 0 1px; border-top: 1px solid rgba(24,34,44,.09);
+    margin-top: 3px; font-size: 11px;
+  }
+  #selectCard .sel-bind span { flex: 1; opacity: .72; }
+  #selectCard .sel-bind button { flex: 0 0 auto; }
+  #selectCard .sel-bind button.pair {
+    background: rgba(47,116,189,.14); border-color: rgba(47,116,189,.42); color: #1d5a99;
+  }
+  /*
+   * 供弹线入口.
+   *
+   * 与动力线同一套尺寸, 但换成紫色 —— 蓝线在车库里就是 供弹 的颜色
+   * (见 builder.gunLines), 按钮与那条线同色, 玩家不用读字也能对上.
+   */
+  #selectCard .sel-bind button.pair.feed {
+    background: rgba(125,92,147,.16); border-color: rgba(125,92,147,.45); color: #5f3f78;
+    display: none;
+  }
+  /* 配对中: 整张卡换一条边, 提示 现在点的是目标而不是自己 */
+  #selectCard.pairing { outline: 2px solid rgba(217,59,47,.5); }
+  #buildBar button {
+    /*
+     * 中文按钮不换行. 底栏在抽屉打开时会被压窄, 一个 64px 的按钮
+     * 内容区只剩 28px, 主页 两个字正好卡在临界 —— 不加 nowrap 就竖着排了.
+     */
+    white-space: nowrap;
+    font: inherit; font-size: 13px; font-weight: 600;
+    border-radius: 7px; padding: 8px 18px; cursor: pointer;
+    border: 1px solid transparent; transition: all .12s ease;
+  }
+  #btnClear {
+    background: rgba(22, 33, 43, .07); color: #16212b;
+    border-color: rgba(24, 34, 44, .1);
+  }
+  #btnCost {
+    background: rgba(22, 33, 43, .07); color: #16212b;
+    border-color: rgba(24, 34, 44, .1);
+  }
+  #btnCost:hover { background: rgba(22, 33, 43, .12); }
+  #btnCost.active {
+    background: rgba(47, 116, 189, .16); color: #1b4f80;
+    border-color: rgba(47, 116, 189, .35);
+  }
+  #btnClear:hover { background: rgba(22, 33, 43, .12); }
+  #btnDrive {
+    background: #2f74bd; color: #fff;
+  }
+  #btnDrive:hover { background: #2a68a9; }
+  #btnDrive:disabled {
+    background: rgba(22, 33, 43, .16); color: rgba(22,33,43,.4); cursor: not-allowed;
+  }
+
+  #buildTip {
+    left: 22px; bottom: 26px;
+    font-size: 11px; color: #16212b; opacity: .5;
+    padding: 7px 11px;
+  }
+
+  /*
+   * ============ 主页 ============
+   *
+   * 排版照参考项目: 标题在右上, 竖排菜单右对齐贴右边缘, 左下音乐开关,
+   * 右下版本与作者. 这套排版的共同点是 全部贴右, 左侧留给画面主体 ——
+   * 背景是车辆特写, 中间与左侧必须留出来, 否则一台车会被菜单压掉一半.
+   *
+   * 背景不用图片, 而是透出后面的 3D 场景. 于是这里只铺一层很薄的渐变,
+   * 越靠右越暗, 给白色文字一个能读的底.
+   */
+  #home {
+    position: fixed; inset: 0; z-index: 20;
+    display: block;
+    background: linear-gradient(
+      100deg,
+      rgba(232,240,246,0) 0%,
+      rgba(232,240,246,0) 42%,
+      rgba(214,226,236,.52) 62%,
+      rgba(196,212,226,.80) 100%
+    );
+    opacity: 1;
+    transition: opacity .45s ease;
+  }
+  /*
+   * 换装/车库面板是 看人 的场合, 而上面这层右重左轻的浅色渐变会把人物
+   * 压掉六成色: 黑衣裳看上去是中灰, 红色头盔看上去是粉的.
+   * 面板自己有不透明的底, 不靠这层渐变撑字色, 所以开面板时整层撤掉,
+   * 人物才是它真正的颜色. 关面板即恢复.
+   */
+  #home.clear { background: none; }
+  #home.gone { opacity: 0; pointer-events: none; }
+
+  .home-title {
+    position: absolute; right: 58px; top: 32px;
+    text-align: right; color: #16212b;
+  }
+  /*
+   * 标题是一枚位图 logo: 裂纹立体字 + 英文 + 背后的同心环, 中文与英文都画在图里,
+   * 因此不再有 h1 与 .en 两层文字.
+   *
+   * 这枚图是按白底设计的 —— 白字芯只有靠白底才干净. 主页背景是浅蓝灰渐变,
+   * 直接贴上去会整片发灰, 所以先垫一层很大的白色径向光晕, 把标题这一块的底色
+   * 提亮到接近纸白, 字就回到原设计的样子; 光晕直径 560px, 边缘落在标题之外,
+   * 看不出边界.
+   *
+   * 宽度定 320px, 高约 199px, 与 262px 处的菜单之间留一行版本号的位置.
+   */
+  .home-title::before {
+    content: ''; position: absolute; left: 50%; top: 46%;
+    width: 640px; height: 440px; transform: translate(-50%, -50%);
+    background: radial-gradient(closest-side,
+      rgba(255,255,255,1) 0%,
+      rgba(255,255,255,.95) 30%,
+      rgba(255,255,255,.58) 60%,
+      rgba(255,255,255,0) 100%);
+    pointer-events: none;
+  }
+  .home-title .logo {
+    position: relative;
+    display: block; margin-left: auto;
+    width: 320px; height: auto;
+    /* 位图缩到三分之一后青会发灰, 补一点对比与饱和把描边和裂纹提回来 */
+    filter: contrast(1.08) saturate(1.18) drop-shadow(0 10px 22px rgba(20, 46, 68, .18));
+    -webkit-user-drag: none; user-select: none;
+  }
+  .home-title .ver {
+    position: relative;
+    margin-top: 4px; font-size: 10.5px; letter-spacing: .1em; opacity: .5;
+  }
+
+  .home-menu {
+    position: absolute; right: 58px; top: 262px;
+    display: flex; flex-direction: column; align-items: flex-end; gap: 4px;
+  }
+  /* 窗口窄时标题按比例收小, 菜单跟着上移, 否则两者之间会空出一大块 */
+  @media (max-width: 1180px) {
+    .home-title .logo { width: 240px; }
+    .home-menu { top: 218px; }
+  }
+  .home-menu button {
+    font: inherit; font-size: 20px; font-weight: 600;
+    color: #16212b; letter-spacing: .13em;
+    background: transparent; border: 0; cursor: pointer;
+    padding: 9px 12px 9px 24px; border-radius: 8px;
+    text-align: right; position: relative;
+    transition: color .14s ease, transform .14s ease;
+  }
+  /* 悬停时向右滑出一点, 并长出一道短竖线 —— 比换底色更轻, 不抢背景 */
+  .home-menu button::before {
+    content: ''; position: absolute; right: -10px; top: 50%;
+    width: 2px; height: 0; background: #2f74bd;
+    transform: translateY(-50%);
+    transition: height .16s ease;
+  }
+  .home-menu button:hover { color: #1b4f80; transform: translateX(3px); }
+  .home-menu button:hover::before { height: 16px; }
+
+  .home-music { position: absolute; left: 34px; bottom: 30px; }
+  .home-music button {
+    font: inherit; font-size: 11.5px; letter-spacing: .06em;
+    color: #223038; background: rgba(247,250,252,.62);
+    border: 1px solid rgba(24,34,44,.12); border-radius: 20px;
+    padding: 6px 13px 6px 10px; cursor: pointer;
+    display: flex; align-items: center; gap: 7px;
+    backdrop-filter: blur(6px);
+  }
+  .home-music .dot {
+    width: 7px; height: 7px; border-radius: 50%;
+    background: #9aa6b0; display: block;
+  }
+  .home-music button.on .dot { background: #2f74bd; }
+
+  .home-credit {
+    position: absolute; right: 58px; bottom: 30px;
+    text-align: right; font-size: 10.5px; line-height: 1.7;
+    color: #223038; opacity: .55;
+  }
+
+  /*
+   * ============ 分页面板 ============
+   *
+   * 帮助页是整幅, 车辆/皮肤/出战是右侧抽屉.
+   * 抽屉宽度 380: 够放四列色块或一列预设名, 又不至于把 3D 预览盖掉.
+   */
+  .page {
+    position: fixed; inset: 0; z-index: 22;
+    display: none; flex-direction: column;
+    background: rgba(238,243,247,.94);
+    backdrop-filter: blur(14px);
+    color: #16212b;
+  }
+  .page.on { display: flex; }
+  /*
+   * 分页面板是 左侧抽屉, 不是右侧.
+   *
+   * 一开始做在右侧, 结果每次打开都把 人物预览 压在面板底下 ——
+   * 而 人物在车的右侧 是主页构图定下来的, 换皮肤时恰恰要看着人改颜色.
+   *
+   * 改成左侧之后: 车被挡掉一部分 (可以接受, 那几个页面看的不是车),
+   * 人完整露在右边, 一眼就能看到颜色变化. 也不需要为抽屉去动相机,
+   * 少了 推视角 这一层互相干扰的状态.
+   */
+  .page.side {
+    right: auto; left: 0; width: 380px;
+    border-left: 0; border-right: 1px solid rgba(24,34,44,.1);
+    box-shadow: 8px 0 30px rgba(16,26,36,.08);
+  }
+
+  .page-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 20px 24px 14px;
+    border-bottom: 1px solid rgba(24,34,44,.09);
+  }
+  .page-head h2 {
+    margin: 0; font-size: 17px; font-weight: 700; letter-spacing: .1em;
+  }
+  .page-close {
+    font: inherit; font-size: 12px; color: #16212b;
+    background: rgba(22,33,43,.07); border: 1px solid rgba(24,34,44,.1);
+    border-radius: 7px; padding: 6px 13px; cursor: pointer;
+  }
+  .page-close:hover { background: rgba(22,33,43,.13); }
+
+  .page-body {
+    flex: 1; overflow-y: auto; padding: 18px 24px 26px;
+    font-size: 12.5px; line-height: 1.68;
+  }
+  .page-body::-webkit-scrollbar { width: 6px; }
+  .page-body::-webkit-scrollbar-thumb {
+    background: rgba(22,33,43,.16); border-radius: 3px;
+  }
+  .page-body section { margin-bottom: 20px; }
+  .page-body h3 {
+    margin: 0 0 6px; font-size: 13px; font-weight: 700;
+    letter-spacing: .06em; color: #1b4f80;
+  }
+  .page-body p { margin: 0 0 8px; }
+  .page-body .note {
+    font-size: 11.5px; opacity: .62; line-height: 1.6;
+    border-left: 2px solid rgba(47,116,189,.3);
+    padding-left: 9px; margin-top: 8px;
+  }
+  .page-body kbd {
+    font: inherit; font-size: 11px; font-weight: 600;
+    background: rgba(22,33,43,.09); border-radius: 4px;
+    padding: 1px 5px; margin: 0 1px 0 0;
+  }
+
+  /* 预设列表 */
+  .preset-new { display: flex; gap: 8px; margin-bottom: 14px; }
+  /* hidden 是 UA 样式, 会被上面的 display:flex 盖掉, 这里要显式压回去 */
+  .preset-new[hidden] { display: none; }
+  /* 两个页签: 我的车辆 / AI车辆图鉴。做成按钮而不是下拉, 一眼看到另一页有什么 */
+  .garage-tabs { display: flex; gap: 6px; margin-bottom: 12px; }
+  .garage-tabs button {
+    flex: 1; font: inherit; font-size: 12.5px; font-weight: 600;
+    background: rgba(24,34,44,.06); color: #16212b; border: 0;
+    border-radius: 8px; padding: 7px 10px; cursor: pointer;
+  }
+  .garage-tabs button.on { background: #2f74bd; color: #fff; }
+  .garage-tabs button:hover { background: rgba(47,116,189,.16); }
+  .garage-tabs button.on:hover { background: #2f74bd; }
+  .preset-new input {
+    flex: 1; font: inherit; font-size: 12.5px;
+    background: #fff; color: #16212b;
+    border: 1px solid rgba(24,34,44,.16); border-radius: 8px;
+    padding: 8px 11px; outline: none;
+  }
+  .preset-new input:focus { border-color: rgba(47,116,189,.55); }
+  .preset-new button, .page-body button.wide {
+    font: inherit; font-size: 12.5px; font-weight: 600;
+    background: #2f74bd; color: #fff; border: 0;
+    border-radius: 8px; padding: 8px 14px; cursor: pointer;
+  }
+  .preset-new button:hover, .page-body button.wide:hover { background: #2a68a9; }
+  .page-body button.wide { width: 100%; margin-top: 10px; padding: 10px; }
+  .page-body button.wide.primary { font-size: 14px; letter-spacing: .2em; }
+
+  .preset-list { display: flex; flex-direction: column; gap: 7px; }
+  .preset-row {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 4px 9px;
+    background: #fff; border: 1px solid rgba(24,34,44,.1);
+    border-radius: 9px; padding: 9px 11px; cursor: pointer;
+    transition: border-color .12s ease, box-shadow .12s ease;
+  }
+  .preset-row:hover { border-color: rgba(47,116,189,.4); }
+  .preset-row.sel {
+    border-color: #2f74bd; box-shadow: 0 0 0 1px rgba(47,116,189,.5) inset;
+  }
+  /*
+   * 出战车辆那一行: 钉在列表最上面, 并且用暖色与下面的快照分开.
+   *
+   * 它不是快照, 是 现在真的开出去的那台 —— 蓝色是 选中的快照, 再给蓝色
+   * 就分不出主次. sticky 让它在滚动时也留在顶上: 抽屉里存上六七台之后,
+   * 玩家滚到底部改完一台, 抬头仍看得见自己在开哪台.
+   */
+  .preset-row.deployed-card {
+    position: sticky; top: -18px; z-index: 3;
+    border-color: #d98b16;
+    background: linear-gradient(180deg, #fff7e8, #fffdf8);
+    box-shadow: 0 0 0 1px rgba(217,139,22,.45) inset, 0 4px 10px rgba(24,34,44,.09);
+  }
+  .preset-row.deployed-card:hover { border-color: #c07a10; }
+  .preset-row.deployed-card .badge {
+    color: #8a5400; background: rgba(217,139,22,.2);
+  }
+  .preset-row.deployed-card .nm { font-size: 13px; font-weight: 700; }
+  /*
+   * 俯视缩略图.
+   *
+   * 底色比行的白底深一档: 装甲是 #b3bac1 的浅灰, 放在白底上几乎看不见边界.
+   * 34px 是 行高 里能塞下的最大方块 —— 再大就比名字还抢眼了.
+   */
+  .preset-row .thumb {
+    flex: 0 0 auto; border-radius: 6px;
+    background: rgba(24,34,44,.13);
+    display: block;
+  }
+  /*
+   * 名字不换行. 抽屉只有 380 宽, 缩略图 + 规模 + 三个按钮一挤,
+   * 「细长车」会被折成「细长 / 车」两行, 行高忽高忽低, 列表看起来像散了.
+   * 宽度不够时截断加省略号, 名字短, 截不到几个字。
+   */
+  .preset-row .nm {
+    flex: 1 1 auto; min-width: 0;
+    font-size: 12.5px; font-weight: 600;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .preset-row .meta {
+    font-size: 10.5px; opacity: .5; font-variant-numeric: tabular-nums;
+  }
+  /*
+   * 操作按钮单独占一行靠右.
+   *
+   * 一行里塞 缩略图 + 名字 + 默认标 + 规模 + 四个按钮, 在 380 宽的抽屉里
+   * 每个元素都会被挤到换行 —— 名字拆成两行、按钮拆成 设为默 / 认,
+   * 看起来像排版坏了. 让按钮独占一行, 四个按钮都放得下.
+   */
+  .preset-row .ops {
+    display: flex; gap: 4px; flex: 0 0 100%;
+    justify-content: flex-end; margin-top: 2px;
+  }
+  .preset-row .ops button {
+    font: inherit; font-size: 10.5px; white-space: nowrap;
+    background: rgba(22,33,43,.07); color: #16212b;
+    border: 0; border-radius: 6px; padding: 3px 8px; cursor: pointer;
+  }
+  .preset-row .ops button:hover { background: rgba(22,33,43,.14); }
+  .preset-row .ops button.del { color: #a03227; }
+  /* 覆盖是 会毁掉存档 的一步, 第一下只是把按钮变成 确认, 于是给它一个警示色 */
+  .preset-row .ops button.arm { background: #a03227; color: #fff; }
+  /* 出战中 / 已改 / 基础 的标记: 一点点颜色就够了, 不要做成第二个按钮 */
+  .preset-row .badge {
+    flex: 0 0 auto; font-size: 9.5px; font-weight: 700; letter-spacing: .06em;
+    color: #2f74bd; background: rgba(47,116,189,.12);
+    border-radius: 5px; padding: 1px 5px;
+  }
+  /* 出战车辆的身份条: 车名 + 格数, 放在列表上方, 一眼看出 现在开的是哪台 */
+  .deploy-note {
+    margin: 0 0 8px; font-size: 11.5px; font-weight: 600; color: #1b4f80;
+    background: rgba(47,116,189,.08); border-radius: 8px; padding: 7px 10px;
+  }
+  /* 主页菜单下的 出战 · 名字: 比按钮低一档, 只做提示不抢视线 */
+  .home-deploy {
+    position: absolute; right: 58px; top: 560px;
+    font-size: 12px; font-weight: 600; letter-spacing: .08em;
+    color: rgba(24,34,44,.62); pointer-events: none;
+  }
+  @media (max-width: 1180px) { .home-deploy { top: 512px; } }
+
+  /* 出战页的两组选择 */
+  .pick-title {
+    margin: 14px 0 7px; font-size: 11px; font-weight: 700;
+    letter-spacing: .14em; opacity: .45;
+  }
+  .pick-title:first-child { margin-top: 0; }
+  .arena-list { display: flex; flex-direction: column; gap: 7px; }
+  .arena-row {
+    display: flex; flex-direction: column; gap: 2px;
+    background: #fff; border: 1px solid rgba(24,34,44,.1);
+    border-radius: 9px; padding: 9px 11px; cursor: pointer;
+    transition: border-color .12s ease, box-shadow .12s ease;
+  }
+  .arena-row:hover { border-color: rgba(47,116,189,.4); }
+  .arena-row.sel {
+    border-color: #2f74bd; box-shadow: 0 0 0 1px rgba(47,116,189,.5) inset;
+  }
+  .arena-row .nm { font-size: 12.5px; font-weight: 600; }
+  .arena-row .tag { font-size: 10.5px; opacity: .52; }
+
+  /* 皮肤色块 */
+  .skin-seg {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 12px;
+    padding: 11px 0; border-bottom: 1px solid rgba(24,34,44,.07);
+  }
+  .skin-seg .seg-name {
+    width: 44px; font-size: 12px; font-weight: 600; flex: 0 0 auto;
+  }
+  .swatches { display: flex; gap: 6px; flex-wrap: wrap; }
+  .swatches button {
+    width: 26px; height: 26px; border-radius: 6px; cursor: pointer;
+    border: 2px solid transparent;
+    box-shadow: inset 0 0 0 1px rgba(0,0,0,.14);
+    transition: transform .12s ease;
+  }
+  .swatches button:hover { transform: scale(1.08); }
+  .swatches button.on { border-color: #2f74bd; }
+
+  /*
+   * 款式与头饰的选项.
+   *
+   * 单独占一行并缩进到色板起始的位置: 它们改的是 版型, 不是颜色,
+   * 挤在色板右边会让人以为也是色块.
+   */
+  .skin-seg .seg-styles {
+    flex: 0 0 100%; display: flex; flex-wrap: wrap; gap: 6px;
+    padding-left: 56px; margin-top: -2px;
+  }
+  .seg-styles button {
+    font: inherit; font-size: 11px; font-weight: 600; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 4px 10px; border-radius: 999px;
+    border: 1px solid rgba(24,34,44,.16);
+    background: rgba(255,255,255,.72); color: #35424e;
+    transition: background .12s ease, border-color .12s ease;
+  }
+  .seg-styles button:hover { background: #fff; border-color: rgba(47,116,189,.4); }
+  .seg-styles button.on {
+    background: rgba(47,116,189,.12); border-color: #2f74bd; color: #1d5a99;
+  }
+  /*
+   * 单品格子.
+   *
+   * 一行四件, 每件是 小图 + 名字 的竖排卡片 —— 与参考项目里 服装列表 的形式一致:
+   * 玩家先看图再看名, 而不是在一列色块里猜哪块是西装.
+   */
+  .cloth-grid {
+    flex: 0 0 100%; display: grid; grid-template-columns: repeat(4, 1fr);
+    gap: 6px; padding-left: 56px; margin-top: 2px;
+  }
+  .cloth-card {
+    display: flex; flex-direction: column; align-items: center; gap: 3px;
+    padding: 5px 3px 4px; border-radius: 8px; cursor: pointer;
+    border: 1px solid rgba(24,34,44,.12); background: rgba(255,255,255,.7);
+    transition: border-color .12s ease, background .12s ease;
+  }
+  .cloth-card:hover { background: #fff; border-color: rgba(47,116,189,.4); }
+  .cloth-card.on { border-color: #2f74bd; background: rgba(47,116,189,.10); }
+  .cloth-card canvas { display: block; width: 42px; height: 46px; }
+  .cloth-card span {
+    font-size: 9.5px; line-height: 1.15; text-align: center;
+    color: #35424e; max-width: 100%; overflow: hidden;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  }
+  /* 头饰前面的小色点: 帽子是黄色的, 但按钮文字本身不该染色 */
+  .seg-styles button .dot {
+    width: 9px; height: 9px; border-radius: 50%;
+    box-shadow: inset 0 0 0 1px rgba(0,0,0,.16);
+  }
+  .play-actions { margin-top: 14px; }
+  /* 一排小胶囊按钮: 场地/强度这类 三选一 用它, 不占纵向空间 */
+  .chip-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
+  .chip-row button {
+    font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer;
+    padding: 5px 11px; border-radius: 999px;
+    border: 1px solid rgba(24,34,44,.16);
+    background: rgba(255,255,255,.72); color: #35424e;
+  }
+  .chip-row button:hover { background: #fff; border-color: rgba(47,116,189,.4); }
+  .chip-row button.on {
+    background: rgba(47,116,189,.12); border-color: #2f74bd; color: #1d5a99;
+  }
+
+  /*
+   * 结算层.
+   *
+   * 半透明而不是纯黑遮罩: 结算时车还在滑, 碎片还在飞, 让玩家看得见战场
+   * 才像 刚打完一仗. 纯黑遮罩会把它变成一张奖状.
+   */
+  #outcome {
+    position: fixed; inset: 0; z-index: 21;
+    display: none; align-items: center; justify-content: center;
+    background: rgba(232,240,246,.62);
+    backdrop-filter: blur(6px);
+  }
+  #outcome.on { display: flex; }
+
+  /*
+   * 临时菜单 (Esc).
+   *
+   * 与结算层同一套骨架, 但更轻: 结算在讲 这一局的结果, 临时菜单只是
+   * 把画面按停, 让玩家决定接下来去哪. 于是它用更深的遮罩 + 更小的卡片,
+   * 一眼能分出 这是暂停 而不是 打完了.
+   */
+  #pauseMenu {
+    position: fixed; inset: 0; z-index: 24;
+    display: none; align-items: center; justify-content: center;
+    background: rgba(18, 28, 38, .42);
+    backdrop-filter: blur(5px);
+  }
+  #pauseMenu.on { display: flex; }
+  #pauseMenu .box {
+    background: rgba(250, 252, 253, .97);
+    border: 1px solid rgba(24,34,44,.12);
+    border-radius: 16px; padding: 26px 30px 22px;
+    box-shadow: 0 18px 50px rgba(16,26,36,.22);
+    width: 300px;
+  }
+  #pauseMenu h2 {
+    font-size: 19px; font-weight: 700; letter-spacing: .22em;
+    font-family: "Songti SC", "STSong", "SimSun", Georgia, serif;
+  }
+  #pauseMenu .note { margin: 6px 0 16px; font-size: 11px; opacity: .55; letter-spacing: .04em; }
+  #pauseMenu button {
+    display: block; width: 100%; margin-bottom: 8px;
+    font: inherit; font-size: 13px; font-weight: 600; letter-spacing: .06em;
+    padding: 10px 12px; border-radius: 9px; cursor: pointer;
+    border: 1px solid rgba(24,34,44,.14);
+    background: rgba(255,255,255,.9); color: #16212b;
+    transition: background .14s ease, border-color .14s ease;
+  }
+  #pauseMenu button:hover { background: #fff; border-color: rgba(47,116,189,.45); }
+  #pauseMenu button.primary { background: #2f74bd; border-color: #2f74bd; color: #fff; }
+  #pauseMenu button.primary:hover { background: #2a68a9; }
+  /*
+   * 联机对局里这张卡片不是 暂停, 而是 对局菜单:
+   * 物理不冻, 只收起按键; 退出只回房间, 房间还在.
+   */
+  #btnPauseRoom { display: none; }
+  #pauseMenu.net #btnPauseRoom { display: block; }
+  #pauseMenu.net #btnPauseAgain, #pauseMenu.net #btnPauseHome { display: none; }
+  #outcome .box {
+    background: rgba(255,255,255,.94);
+    border: 1px solid rgba(24,34,44,.12);
+    border-radius: 16px; padding: 30px 42px;
+    box-shadow: 0 18px 50px rgba(16,26,36,.16);
+    text-align: center; min-width: 300px;
+  }
+  #outcome .res {
+    font-size: 34px; font-weight: 700; letter-spacing: .2em;
+    font-family: "Songti SC", "STSong", "SimSun", Georgia, serif;
+  }
+  #outcome .res.win { color: #2f6b46; }
+  #outcome .res.lose { color: #a03227; }
+  #outcome .res.draw { color: #a5721f; }
+  #outcome .sub { margin-top: 8px; font-size: 12px; opacity: .6; letter-spacing: .06em; }
+  /*
+   * 对局数据.
+   *
+   * 三列而不是一行文字: 玩家打完一局最想知道的是 打了多久 / 准不准 / 挨了多少,
+   * 三件事量纲不同, 并排放才读得出来. 用等宽数字, 于是连打几局能竖着比对.
+   */
+  #outcome .stats {
+    display: grid; grid-template-columns: repeat(3, 1fr);
+    gap: 2px; margin-top: 18px;
+    border: 1px solid rgba(24,34,44,.1); border-radius: 10px; overflow: hidden;
+    background: rgba(24,34,44,.1);
+  }
+  #outcome .stats .cell { background: #fff; padding: 10px 6px; }
+  #outcome .stats .k { font-size: 10px; letter-spacing: .12em; opacity: .5; }
+  #outcome .stats .v {
+    margin-top: 3px; font-size: 17px; font-weight: 700;
+    font-variant-numeric: tabular-nums; color: #16212b;
+  }
+  #outcome .stats .v small { font-size: 11px; font-weight: 600; opacity: .5; margin-left: 1px; }
+  #outcome .stats.dim .v { opacity: .55; }
+  #outcome .acts { display: flex; gap: 8px; margin-top: 22px; }
+  #outcome .acts button {
+    flex: 1; font: inherit; font-size: 13px; font-weight: 600;
+    border-radius: 9px; padding: 10px 16px; cursor: pointer;
+    border: 1px solid rgba(24,34,44,.12);
+    background: rgba(22,33,43,.06); color: #16212b;
+  }
+  #outcome .acts button:hover { background: rgba(22,33,43,.12); }
+  #outcome .acts button.primary { background: #2f74bd; color: #fff; border-color: transparent; }
+  #outcome .acts button.primary:hover { background: #2a68a9; }
+
+  /*
+   * ============ 房间卡 ============
+   *
+   * 三栏设置 + 一排角色卡 + 底部房间信息.
+   * 左边是 你在选什么 (凸起的标签块), 右边那一长条是 选项 (凹下去的长槽):
+   * 用凸/凹两种阴影把 设置项 与 可选内容 分成两层, 不用画边框也不会看混.
+   */
+  #roomPage {
+    background: linear-gradient(160deg, rgba(238,243,247,.97), rgba(222,232,240,.97));
+  }
+  .room-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 18px 28px 10px;
+  }
+  .room-head .t { display: flex; align-items: baseline; gap: 12px; }
+  .room-head h2 {
+    font-size: 20px; font-weight: 700; letter-spacing: .18em;
+    font-family: "Songti SC", "STSong", "SimSun", Georgia, serif;
+  }
+  #roomKind { font-size: 11.5px; letter-spacing: .08em; opacity: .55; }
+  .room-head-act { display: flex; gap: 8px; }
+  #roomHome {
+    font: inherit; font-size: 12px; color: #223038;
+    background: rgba(22,33,43,.06); border: 1px solid rgba(24,34,44,.12);
+    border-radius: 8px; padding: 7px 15px; cursor: pointer;
+  }
+  #roomHome:hover { background: rgba(22,33,43,.12); }
+  #roomExit {
+    font: inherit; font-size: 12px; color: #8a2f26;
+    background: rgba(176,58,43,.08); border: 1px solid rgba(176,58,43,.22);
+    border-radius: 8px; padding: 7px 15px; cursor: pointer;
+  }
+  #roomExit:hover { background: rgba(176,58,43,.16); }
+
+  .room-body {
+    flex: 1; min-height: 0; overflow-y: auto;
+    padding: 4px 28px 16px;
+    display: flex; flex-direction: column; gap: 16px;
+  }
+  .room-body::-webkit-scrollbar { width: 6px; }
+  .room-body::-webkit-scrollbar-thumb { background: rgba(22,33,43,.16); border-radius: 3px; }
+
+  .sett-list {
+    width: 100%; max-width: 1080px; margin: 0 auto;
+    display: flex; flex-direction: column; gap: 9px;
+  }
+  .sett-row {
+    display: grid; grid-template-columns: 112px minmax(0, 1fr);
+    align-items: center; gap: 10px;
+  }
+  .sett-label {
+    font-size: 12.5px; font-weight: 700; letter-spacing: .16em;
+    text-align: center; color: #1d3040;
+    background: linear-gradient(180deg, #fdfefe, #eef3f7);
+    border: 1px solid rgba(24,34,44,.12);
+    border-radius: 9px; padding: 9px 4px;
+    box-shadow: 0 2px 5px rgba(16,26,36,.09), 0 1px 0 rgba(255,255,255,.9) inset;
+  }
+  /* 凹槽: 内阴影的深浅就是 凹 的全部; 滚动条藏起来, 选项多了左右滑 */
+  .sett-slot {
+    display: flex; align-items: center; gap: 7px;
+    min-height: 42px; padding: 5px 9px;
+    background: rgba(22,33,43,.075);
+    border-radius: 999px;
+    box-shadow: inset 0 3px 7px rgba(16,26,36,.17), inset 0 -1px 0 rgba(255,255,255,.55);
+    overflow-x: auto; overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+  .sett-slot::-webkit-scrollbar { display: none; }
+
+  .chip {
+    flex: 0 0 auto; font: inherit; font-size: 12px; letter-spacing: .04em;
+    color: #223038; background: #fff;
+    border: 1px solid rgba(24,34,44,.1); border-radius: 999px;
+    padding: 7px 16px; cursor: pointer;
+    box-shadow: 0 2px 4px rgba(16,26,36,.08);
+    transition: background .14s ease, color .14s ease, box-shadow .14s ease;
+  }
+  .chip:hover { border-color: rgba(47,116,189,.4); }
+  .chip.sel {
+    background: #2f74bd; border-color: #2f74bd; color: #fff;
+    box-shadow: 0 3px 9px rgba(47,116,189,.32);
+  }
+  .chip:disabled { opacity: .55; cursor: default; }
+  .chip:disabled:hover { border-color: rgba(24,34,44,.1); }
+  /* 模式分组标签: 娱乐 / 竞技. 不可点, 只在这条凹槽里当分隔 */
+  .mode-cat {
+    flex: 0 0 auto; font-size: 11px; letter-spacing: .12em;
+    color: #5b6b76; padding: 0 4px 0 8px; user-select: none;
+  }
+  .mode-cat + .chip { margin-left: -1px; }
+
+  .room-cards {
+    display: flex; gap: 14px; flex-wrap: wrap;
+    justify-content: center; align-items: stretch;
+    width: 100%; max-width: 1080px; margin: 0 auto;
+  }
+  .pcard {
+    width: 198px; display: flex; flex-direction: column; gap: 6px;
+    padding: 8px 8px 9px;
+    background: #fbfdfe; border: 1px solid rgba(24,34,44,.1);
+    border-radius: 12px;
+    box-shadow: 0 6px 18px rgba(16,26,36,.09);
+  }
+  .pcard.mine {
+    border-color: rgba(47,116,189,.55);
+    box-shadow: 0 6px 18px rgba(47,116,189,.16), 0 0 0 1px rgba(47,116,189,.22) inset;
+  }
+  .pcard .pv { width: 100%; height: 122px; display: block; border-radius: 8px; }
+  .pcard .pn {
+    display: flex; align-items: center; gap: 6px;
+    font-size: 13px; font-weight: 700; color: #16212b; min-width: 0;
+  }
+  .pcard .pn .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cb {
+    flex: 0 0 auto; font-size: 9.5px; font-weight: 600; letter-spacing: .04em;
+    padding: 1px 6px; border-radius: 999px;
+  }
+  .cb.me { background: rgba(47,116,189,.14); color: #1b4f80; }
+  .cb.bot { background: rgba(176,92,62,.14); color: #a4442a; }
+  .cb.player { background: rgba(61,122,82,.14); color: #2f6444; }
+  .pcard .psub { font-size: 10.5px; opacity: .55; min-height: 15px; }
+  .pcard .pacts { display: flex; gap: 6px; margin-top: auto; }
+  .pcard .pacts .mini {
+    flex: 1; font: inherit; font-size: 11px; color: #223038;
+    background: rgba(22,33,43,.06); border: 1px solid rgba(24,34,44,.1);
+    border-radius: 7px; padding: 5px 4px; cursor: pointer;
+  }
+  .pcard .pacts .mini:hover { background: rgba(22,33,43,.12); }
+  .pcard.add {
+    align-items: center; justify-content: center; gap: 3px;
+    border-style: dashed; border-color: rgba(24,34,44,.24);
+    background: rgba(247,250,252,.4); color: #5a6b78; cursor: pointer;
+  }
+  .pcard.add:hover { background: rgba(247,250,252,.8); }
+  .pcard.add span { font-size: 26px; line-height: 1; opacity: .6; }
+  .pcard.add b { font-size: 11.5px; font-weight: 600; letter-spacing: .06em; }
+
+  .room-foot {
+    display: flex; align-items: center; justify-content: space-between; gap: 18px;
+    padding: 12px 28px;
+    border-top: 1px solid rgba(24,34,44,.09);
+    background: rgba(247,250,252,.66);
+  }
+  .codebox { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
+  .roomno { font-size: 12px; color: #3a4a56; letter-spacing: .06em; }
+  .roomno b {
+    font-size: 19px; letter-spacing: .16em; color: #1b4f80; margin: 0 4px;
+    font-variant-numeric: tabular-nums;
+  }
+  .roomno span { opacity: .55; margin-left: 8px; }
+  .addr { display: flex; gap: 8px; flex-wrap: wrap; font-size: 11px; opacity: .6; }
+  .room-act { display: flex; align-items: center; gap: 12px; flex: 0 0 auto; }
+  #roomStart {
+    font: inherit; font-size: 14px; font-weight: 600; letter-spacing: .18em;
+    color: #fff; background: #2f74bd; border: 0; border-radius: 9px;
+    padding: 10px 28px; cursor: pointer;
+    box-shadow: 0 4px 14px rgba(47,116,189,.3);
+  }
+  #roomStart:hover { background: #2a68a9; }
+  #roomStart:disabled { background: #9fb2c2; box-shadow: none; cursor: default; }
+  .roomwait { font-size: 12px; opacity: .6; letter-spacing: .06em; }
+
+  /* 造物强度的三档弹窗 */
+  #tierModal {
+    position: fixed; inset: 0; z-index: 42; display: none;
+    align-items: center; justify-content: center;
+    background: rgba(16,26,36,.4); backdrop-filter: blur(3px);
+  }
+  #tierModal.on { display: flex; }
+  #tierModal .mbox {
+    width: 356px; padding: 18px 18px 14px;
+    background: #f7fafc; border-radius: 14px;
+    box-shadow: 0 24px 60px rgba(8,14,20,.34);
+  }
+  #tierModal .mhead {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 14px; font-weight: 700; letter-spacing: .12em; margin-bottom: 12px;
+  }
+  #tierModal #tierClose { cursor: pointer; opacity: .5; font-weight: 400; }
+  .tier-row {
+    display: flex; flex-direction: column; gap: 2px; width: 100%;
+    text-align: left; font: inherit; color: #16212b;
+    background: #fff; border: 1px solid rgba(24,34,44,.1); border-radius: 9px;
+    padding: 9px 12px; margin-bottom: 7px; cursor: pointer;
+  }
+  .tier-row b { font-size: 13px; letter-spacing: .08em; }
+  .tier-row span { font-size: 11px; opacity: .55; }
+  .tier-row:hover { border-color: rgba(47,116,189,.4); }
+  .tier-row.sel { border-color: #2f74bd; box-shadow: 0 0 0 1px rgba(47,116,189,.35) inset; }
+
+  /* 造价档次: 与造物强度同一套弹窗外壳 */
+  #costModal {
+    position: fixed; inset: 0; z-index: 42; display: none;
+    align-items: center; justify-content: center;
+    background: rgba(16,26,36,.4); backdrop-filter: blur(3px);
+  }
+  #costModal.on { display: flex; }
+  #costModal .mbox {
+    width: 396px; padding: 18px 18px 14px;
+    background: #f7fafc; border-radius: 14px;
+    box-shadow: 0 24px 60px rgba(8,14,20,.34);
+  }
+  #costModal .mhead {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 14px; font-weight: 700; letter-spacing: .12em; margin-bottom: 6px;
+  }
+  #costModal #costModalClose { cursor: pointer; opacity: .5; font-weight: 400; font-size: 12px; }
+  #costModal .mtip {
+    font-size: 11px; line-height: 1.65; opacity: .55; margin-bottom: 11px;
+  }
+  #costModal .tier-row .row-top { display: flex; align-items: baseline; gap: 8px; }
+  #costModal .tier-row .lim {
+    margin-left: auto; font-size: 11px; opacity: .55; font-variant-numeric: tabular-nums;
+  }
+
+  /* 对局时长: 与造物强度同一套弹窗外壳, 四个档位横向排 */
+  #timeModal {
+    position: fixed; inset: 0; z-index: 42; display: none;
+    align-items: center; justify-content: center;
+    background: rgba(16,26,36,.4); backdrop-filter: blur(3px);
+  }
+  #timeModal.on { display: flex; }
+  #timeModal .mbox {
+    width: 356px; padding: 18px 18px 14px;
+    background: #f7fafc; border-radius: 14px;
+    box-shadow: 0 24px 60px rgba(8,14,20,.34);
+  }
+  #timeModal .mhead {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 14px; font-weight: 700; letter-spacing: .12em; margin-bottom: 6px;
+  }
+  #timeModal #timeModalClose { cursor: pointer; opacity: .5; font-weight: 400; font-size: 12px; }
+  #timeModal .mtip { font-size: 11px; line-height: 1.65; opacity: .55; margin-bottom: 11px; }
+
+  /*
+   * 角色卡上的队伍选择.
+   *
+   * 四个方形色块, 只写一个字: 红 黄 蓝 绿. 卡只有一张手掌宽,
+   * 下拉框一点开就盖住车, 而这四个字本身就是最短的答案.
+   */
+  .pteam { display: flex; gap: 5px; margin-top: 6px; }
+  .tchip {
+    flex: 1; height: 22px; font: inherit; font-size: 11px; font-weight: 700;
+    color: #fff; background: var(--c, #8a97a2); opacity: .45;
+    border: 1px solid rgba(16,26,36,.12); border-radius: 6px; cursor: pointer;
+    transition: opacity .15s ease, transform .12s ease;
+  }
+  .tchip.sel { opacity: 1; box-shadow: 0 2px 6px rgba(16,26,36,.18); }
+  .tchip:disabled { cursor: default; }
+  .tchip:not(:disabled):active { transform: translateY(1px); }
+
+  /* 超造价的车: 红框 + 一行 差多少 */
+  .pcard.overcost {    border-color: rgba(176,58,43,.55);
+    box-shadow: 0 6px 18px rgba(176,58,43,.14), 0 0 0 1px rgba(176,58,43,.22) inset;
+  }
+  .pcard .pover {
+    font-size: 10px; color: #8a2f26; line-height: 1.5;
+    background: rgba(176,58,43,.08); border-radius: 6px; padding: 3px 6px;
+  }
+
+  /* ---------------- 多人模式 ---------------- */
+  /*
+   * 一页干三件事: 建房 / 加入 / 进房间.
+   * 建房与加入并排成两张卡 (它们是同一层的选择), 房间信息在建房之后才出现,
+   * 于是 还没开始 与 已经有房 两种状态在版面上分得很清楚.
+   */
+  #netPage {
+    background: linear-gradient(160deg, rgba(238,243,247,.97), rgba(222,232,240,.97));
+    justify-content: center; overflow-y: auto;
+  }
+  .netbox {
+    width: 100%; max-width: 660px; margin: auto;
+    padding: 24px;
+  }
+  .net-head {
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .netbox h2 {
+    font-size: 22px; font-weight: 700; letter-spacing: .2em;
+    font-family: "Songti SC", "STSong", "SimSun", Georgia, serif;
+  }
+  #netBack {
+    font: inherit; font-size: 12px; letter-spacing: .08em; cursor: pointer;
+    color: #223038; background: rgba(255,255,255,.9);
+    border: 1px solid rgba(24,34,44,.14); border-radius: 20px; padding: 6px 14px;
+  }
+  #netBack:hover { background: #fff; border-color: rgba(47,116,189,.45); }
+  .netstatus {
+    margin: 12px 0 16px; font-size: 12px; line-height: 1.7; color: #2f6444;
+    background: rgba(61,122,82,.1); border-left: 3px solid rgba(61,122,82,.45);
+    padding: 9px 12px; border-radius: 0 8px 8px 0;
+  }
+  .netstatus.bad {
+    color: #8a2f26; background: rgba(176,58,43,.08);
+    border-left-color: rgba(176,58,43,.5);
+  }
+  .mp-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .mp-card {
+    display: flex; flex-direction: column;
+    background: #fff; border: 1px solid rgba(24,34,44,.1); border-radius: 12px;
+    padding: 16px 16px 14px;
+    box-shadow: 0 2px 10px rgba(16,26,36,.05);
+  }
+  .mp-card .k { font-size: 12.5px; font-weight: 700; letter-spacing: .14em; color: #223038; }
+  .mp-card .d { margin-top: 4px; font-size: 11px; line-height: 1.65; opacity: .55; }
+  .mp-row { display: flex; gap: 8px; align-items: center; margin-top: auto; padding-top: 14px; }
+  #netCreate {
+    margin-top: auto; width: 100%;
+    font: inherit; font-size: 13px; font-weight: 700; letter-spacing: .12em;
+    color: #fff; background: #2f74bd; border: 0; border-radius: 9px;
+    padding: 12px 18px; cursor: pointer;
+    box-shadow: 0 4px 14px rgba(47,116,189,.28);
+  }
+  #netCreate:hover { background: #2a68a9; }
+  #netCreate:disabled { background: #9fb2c2; box-shadow: none; cursor: default; }
+  #netCode {
+    flex: 1; min-width: 0; font: inherit; font-size: 18px; font-weight: 700; letter-spacing: .3em;
+    text-align: center; color: #16212b; background: #fff;
+    border: 1px solid rgba(24,34,44,.16); border-radius: 9px; padding: 9px 8px; outline: none;
+  }
+  #netCode:focus { border-color: rgba(47,116,189,.55); }
+  #netJoin {
+    font: inherit; font-size: 13px; font-weight: 700; letter-spacing: .08em;
+    color: #1b4f80; background: rgba(47,116,189,.1);
+    border: 1px solid rgba(47,116,189,.3); border-radius: 9px;
+    padding: 11px 18px; cursor: pointer;
+  }
+  #netJoin:hover { background: rgba(47,116,189,.18); }
+  #netJoin:disabled { opacity: .45; cursor: default; }
+  /* 房间信息: 只有真的在房里才出现 */
+  .mp-room {
+    margin-top: 14px; padding: 14px 16px;
+    background: #fff; border: 1px solid rgba(47,116,189,.22); border-radius: 12px;
+    box-shadow: 0 2px 10px rgba(16,26,36,.05);
+  }
+  .mp-room .top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+  .mp-room .no { font-size: 12px; letter-spacing: .12em; color: #3a4a56; }
+  .mp-room .no b {
+    margin-left: 6px; font-size: 26px; letter-spacing: .18em; color: #1b4f80;
+    font-variant-numeric: tabular-nums;
+  }
+  .mp-room .where { font-size: 11px; opacity: .55; }
+  .mp-foot { display: flex; align-items: center; gap: 14px; margin-top: 16px; }
+  #netEnter {
+    font: inherit; font-size: 13px; font-weight: 700; letter-spacing: .12em;
+    color: #fff; background: #2f74bd; border: 0; border-radius: 9px;
+    padding: 11px 26px; cursor: pointer;
+  }
+  #netEnter:hover { background: #2a68a9; }
+  #netEnter:disabled { background: #b6c4d0; cursor: default; }
+  .mp-hint { font-size: 11px; opacity: .5; line-height: 1.6; }
+  .addr-title { font-size: 11px; letter-spacing: .1em; opacity: .5; margin: 18px 0 6px; }
+  .addr-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    background: #fff; border: 1px solid rgba(24,34,44,.1); border-radius: 8px;
+    padding: 8px 12px; margin-bottom: 6px; font-size: 12.5px;
+    font-variant-numeric: tabular-nums;
+  }
+  .addr-row .mini, .mini {
+    font: inherit; font-size: 11px; color: #223038;
+    background: rgba(22,33,43,.06); border: 1px solid rgba(24,34,44,.12);
+    border-radius: 7px; padding: 4px 10px; cursor: pointer;
+  }
+  .addr-row .mini:hover { background: rgba(22,33,43,.12); }
+  .addr-hint { font-size: 11px; opacity: .5; line-height: 1.6; }
+
+  /* ---------------- 全场最佳 ---------------- */
+  /*
+   * 结算前的 全场最佳, 版式照守望摇篮的 POTG 卡:
+   * 第一行小字标签, 第二行黄色大字是胜者名字, 第三行是这一局的命中率与伤害.
+   * 整块贴左侧而不是居中: 画面中间留给正在特写的车, 文字不压车头.
+   */
+  #bestBanner {
+    position: fixed; left: 5.5vw; top: 24%;
+    z-index: 26; pointer-events: none;
+    display: flex; flex-direction: column; align-items: flex-start;
+    opacity: 0; transform: translateX(-16px);
+    transition: opacity .45s ease, transform .45s ease;
+  }
+  #bestBanner.on { opacity: 1; transform: none; }
+  #bestBanner .tag {
+    font-size: 15px; font-weight: 700; letter-spacing: .36em;
+    color: #fff; text-shadow: 0 2px 12px rgba(6,12,18,.9), 0 0 3px rgba(6,12,18,.95);
+    opacity: 0; transform: translateY(6px);
+    transition: opacity .4s ease .05s, transform .4s ease .05s;
+  }
+  #bestBanner .nm {
+    margin-top: 4px;
+    font-size: clamp(32px, 4.6vw, 64px); line-height: 1.05; font-weight: 800;
+    letter-spacing: .02em; color: #ffd34d;
+    max-width: 64vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    text-shadow: 0 4px 18px rgba(6,12,18,.85), 0 0 3px rgba(6,12,18,.95);
+    opacity: 0; transform: translateY(10px) scale(.97);
+    transition: opacity .45s ease .14s, transform .45s ease .14s;
+  }
+  #bestBanner .st {
+    margin-top: 14px; display: flex; gap: 26px;
+    font-size: 15px; letter-spacing: .06em; color: #eef4f8;
+    font-variant-numeric: tabular-nums;
+    text-shadow: 0 2px 12px rgba(6,12,18,.9), 0 0 3px rgba(6,12,18,.95);
+    opacity: 0; transform: translateY(8px);
+    transition: opacity .45s ease .26s, transform .45s ease .26s;
+  }
+  #bestBanner .st b { font-weight: 800; color: #fff; }
+  #bestBanner .st span { color: rgba(238,244,248,.72); }
+  #bestBanner.on .tag,
+  #bestBanner.on .nm,
+  #bestBanner.on .st { opacity: 1; transform: none; }
+
+  /* ---------------- 名字 ---------------- */
+  .name-row { display: flex; gap: 8px; }
+  .name-row input {
+    flex: 1; font: inherit; font-size: 13px; letter-spacing: .06em;
+    color: #16212b; background: #fff;
+    border: 1px solid rgba(24,34,44,.16); border-radius: 8px;
+    padding: 8px 11px; outline: none;
+  }
+  .name-row input:focus { border-color: rgba(47,116,189,.55); }
+  .name-row button {
+    font: inherit; font-size: 12px; font-weight: 600;
+    color: #fff; background: #2f74bd; border: 0; border-radius: 8px;
+    padding: 8px 16px; cursor: pointer;
+  }
+  .name-row button:hover { background: #2a68a9; }
+
+  /* ---------------- 个人: 称号 / 成就 / 战绩 ---------------- */
+  /*
+   * 三段都是整行铺开 (不是 44px 标签 + 右侧内容).
+   * 称号最多二十来个, 挤在标签右边会变成一条很长的折行; 整行给它们才排得开.
+   */
+  .profile-seg {
+    padding: 12px 0; border-bottom: 1px solid rgba(24,34,44,.07);
+  }
+  .profile-seg .profile-label {
+    font-size: 12px; font-weight: 600; margin-bottom: 8px;
+  }
+  .title-grid { display: flex; flex-wrap: wrap; gap: 6px; }
+  .title-chip {
+    font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer;
+    padding: 5px 11px; border-radius: 999px;
+    border: 1px solid rgba(24,34,44,.16);
+    background: rgba(255,255,255,.72); color: #35424e;
+    transition: background .12s ease, border-color .12s ease, color .12s ease;
+  }
+  .title-chip:hover { background: #fff; border-color: rgba(201,160,74,.6); }
+  /* 佩戴中: 暖金色, 与 场上名牌里那道金色称号同源 */
+  .title-chip.on {
+    background: rgba(201,160,74,.18); border-color: #c9a04a; color: #7a5a17;
+  }
+  .title-chip.locked { opacity: .36; cursor: default; }
+  .title-chip.locked:hover { background: rgba(255,255,255,.72); border-color: rgba(24,34,44,.16); }
+
+  .stat-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .stat-cell {
+    display: flex; flex-direction: column; gap: 1px;
+    padding: 6px 9px; border-radius: 8px;
+    background: rgba(255,255,255,.7); border: 1px solid rgba(24,34,44,.1);
+  }
+  .stat-cell span { font-size: 10.5px; opacity: .62; }
+  .stat-cell b { font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+  .ach-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+  .ach-card {
+    padding: 7px 9px 8px; border-radius: 9px;
+    background: rgba(255,255,255,.62); border: 1px solid rgba(24,34,44,.1);
+    opacity: .72;
+  }
+  .ach-card.done { opacity: 1; border-color: rgba(201,160,74,.55); background: rgba(255,252,244,.86); }
+  .ach-card .t { font-size: 12px; font-weight: 700; }
+  .ach-card .d { font-size: 10.5px; opacity: .66; line-height: 1.5; min-height: 30px; }
+  .ach-card .ach-bar {
+    height: 3px; border-radius: 2px; margin-top: 3px;
+    background: rgba(24,34,44,.1); overflow: hidden;
+  }
+  .ach-card .ach-bar i { display: block; height: 100%; background: #2f74bd; }
+  .ach-card.done .ach-bar i { background: #c9a04a; }
+  .ach-card .ach-pg { font-size: 10px; opacity: .6; font-variant-numeric: tabular-nums; }
+
+  /* 名册里的称号: 金色, 与名字的队色分开, 一眼看出 这条是称号不是队名 */
+  #rosterRows .rrow .nm .ttl { color: #c9a04a; }
+
+  /*
+   * 菜单上的 已在房间 标记.
+   * 退到主页不退出房间, 于是主菜单必须能看出来 我还挂着一间房 ——
+   * 一个小圆点比改按钮文字更轻, 也不会把菜单宽度撑变.
+   */
+  .home-menu button .roomdot {
+    display: none; position: absolute; left: 10px; top: 50%;
+    width: 6px; height: 6px; margin-top: -3px; border-radius: 50%;
+    background: #2f74bd; box-shadow: 0 0 0 3px rgba(47,116,189,.16);
+  }
+  .home-menu button.inroom .roomdot { display: block; }
+  .home-menu button.inroom { color: #1b4f80; }
+</style>
+</head>
+<body>
+  <canvas id="view"></canvas>
+
+  <div id="vitals" class="hud">
+    <div class="v"><span>油量</span><div class="bar"><i id="fuelBar" style="width:100%"></i></div><b id="fuelText">--</b></div>
+    <div class="v"><span>车体</span><div class="bar"><i id="hullBar" style="width:100%"></i></div><b id="hullText">--</b></div>
+    <div class="v curve" id="curveWrap"><span>曲率</span><div class="bar"><i id="curveBar" style="width:0%"></i></div><b id="curveText">0%</b></div>
+  </div>
+
+  <div id="gauge" class="hud">
+    <span id="speed">0</span>
+    <span class="unit">km/h</span>
+  </div>
+
+  <div id="hint" class="hud">
+    <kbd>W S</kbd> 动力轮 &nbsp;·&nbsp; <kbd>A D</kbd> 转向轮 &nbsp;·&nbsp; <kbd>空格</kbd> 刹车 &nbsp;·&nbsp; <kbd>Shift</kbd>/<kbd>1</kbd>-<kbd>9</kbd> 引擎键 = 开火 &nbsp;·&nbsp; <kbd>Q</kbd> 曲率 &nbsp;·&nbsp; <kbd>R</kbd> 原地复位 &nbsp;·&nbsp; 按住<kbd>右键</kbd>环视 &nbsp;·&nbsp; <kbd>M</kbd> 静音
+  </div>
+
+  <!--
+    右上角名册: 场上每一台车一行.
+    上面那条细条是驾驶员 (红), 下面那条是车体 (绿) —— 与左侧 油量 / 车体 同色.
+    读数字格按模式换: 歼灭战与末日危机是分数, 死斗是人还剩多少.
+  -->
+  <div id="roster" class="hud">
+    <div class="top">
+      <span class="name">战场</span>
+      <b id="rosterClock" class="clock">--</b>
+    </div>
+    <div id="rosterRows"></div>
+    <div class="foot" id="rosterFoot"></div>
+  </div>
+
+  <div id="status" class="hud">
+    <div class="st-top"><span>车体</span><b id="statusPct">100%</b></div>
+    <svg id="statusMap" viewBox="0 0 208 124" aria-hidden="true"></svg>
+    <div class="st-foot">
+      <i><span>机动</span><b id="statusMob">100%</b></i>
+      <i><span>武器</span><b id="statusArm">穿1</b></i>
+      <i><span>车轮</span><b id="statusWheel">4/4</b></i>
+      <i><span>我</span><b id="statusCrew">100%</b></i>
+    </div>
+    <!-- 未配对的动力组物品. 没有就不显示, 于是它一出现就是 要处理的事 -->
+    <div id="powWarn"><b>!</b><span id="powWarnText">有东西没配对</span></div>
+  </div>
+
+  <div id="weapon" class="hud">
+    <div id="weaponList"></div>
+  </div>
+
+  <div id="hitmark"><i></i><i></i></div>
+  <div id="toast" class="hud"></div>
+
+  <div id="buildUI">
+    <div id="palette" class="panel">
+      <div class="head">零件</div>
+    </div>
+
+    <div id="stats" class="panel">
+      <!-- 造价: 这台车能不能进这一场, 看这一个数 -->
+      <div class="cost" id="stCostBox" data-tier="light">
+        <div class="top">
+          <span class="lb">造价</span>
+          <b id="stCost">0</b>
+          <span class="tier" id="stCostTier">轻量</span>
+        </div>
+        <div class="bar"><i id="stCostBar"></i></div>
+        <div class="note" id="stCostNote">轻量场上限 160</div>
+      </div>
+      <div class="row"><span>格数</span><b id="stCells">0</b></div>
+      <div class="row"><span>质量</span><b id="stMass">0 kg</b></div>
+      <div class="row"><span>驱动 / 转向</span><b id="stWheels">0 / 0</b></div>
+      <div class="row"><span>引擎</span><b id="stEngine">0</b></div>
+      <div class="row"><span>油箱 · 油量</span><b id="stFuel">0</b></div>
+      <div class="row"><span>火炮 · 弹药</span><b id="stGun">0</b></div>
+      <div class="row"><span>补给</span><b id="stSupport">无</b></div>
+      <div class="row"><span>重心高</span><b id="stCom">0.00 m</b></div>
+      <div class="issues ok" id="stIssues">可以试驾</div>
+    </div>
+
+    <div id="buildBar" class="panel">
+      <span class="keys" id="buildBarKeys"><b>编辑态</b> · 左键选中 · <kbd>R</kbd> 转朝向 · <kbd>Del</kbd> 删除 · 右键拖动转视角</span>
+      <button id="btnHome">主页</button>
+      <button id="btnPresets">预设</button>
+      <button id="btnCost">造价</button>
+      <button id="btnClear">清空</button>
+      <button id="btnDrive">试 驾</button>
+    </div>
+
+    <div id="selectCard" class="panel">
+      <div class="sel-top"><span id="selectName">铁支架</span></div>
+      <div class="sel-info" id="selectInfo"></div>
+      <!--
+        车轮尺寸.
+        合并成 动力轮/转向轮 之后, 大小不是一个独立零件, 而是这一格的属性,
+        于是它必须出现在 选中这一格 之后 —— 与 转动 是同一类操作.
+      -->
+      <div class="sel-size" id="selectSize">
+        <span class="lbl">尺寸</span>
+        <input id="selSizeRange" type="range" min="0" max="2" step="1" value="1" />
+        <b id="selSizeName">中</b>
+      </div>
+      <!-- 旗帜的七色. 只有带 flagColors 的零件会显示这一行 -->
+      <div class="sel-colors" id="selectColors"></div>
+      <!--
+        接线行. 只有引擎 / 动力组物品 / 制弹机 / 炮会出现.
+        炮同时属于两条线 (挂引擎 = 响不响, 接制弹机 = 有没有弹), 于是它不是
+        一个按钮能表达的: 动力那条走 配对, 供弹那条走 配对制弹机.
+      -->
+      <div class="sel-bind" id="selBind">
+        <span id="selBindInfo">未配对</span>
+        <button id="btnPair" class="pair">配对</button>
+        <button id="btnPairFeed" class="pair feed">配对制弹机</button>
+        <button id="btnUnpair">取消配对</button>
+      </div>
+      <div class="sel-btns">
+        <button id="btnRotateSel">转动 · 朝前</button>
+        <button id="btnDeleteSel" class="danger">删除</button>
+      </div>
+    </div>
+
+    <!--
+      造价菜单. 与统计面板同位置, 打开时顶掉统计面板.
+      按小计从大到小排: 第一眼要给的是 钱花在哪了.
+    -->
+    <div id="costPanel" class="panel">
+      <div class="cp-head">
+        <span>造价</span>
+        <b id="costHeadTotal">0</b>
+        <span class="u">元</span>
+        <button id="costClose">返回</button>
+      </div>
+      <div class="cp-groups" id="costGroups"></div>
+      <div class="cp-list" id="costList"></div>
+      <div class="cp-foot">
+        <div class="cp-tierline" id="costTierLine"></div>
+        <div class="cp-note" id="costNote"></div>
+      </div>
+    </div>
+
+    <div id="buildTip" class="panel"><span id="rotTip" style="display:none"></span>车头朝箭头方向 · 蓝轮毂=转向轮 暖轮毂=动力轮 · 点左侧零件进入放置态</div>
+  </div>
+
+  <div id="impact"></div>
+  <div id="credit"></div>
+
+  <!--
+    主页.
+    背景不是图片, 而是 3D 场景本身: 建造器的场景里已经有一台车与一个人,
+    相机推近一点就是一张 车辆特写 + 旁白人物 的主页背景.
+    这样主页与车库共用同一套渲染, 不必维护一张两兆的位图, 也不会出现
+    "主页图很好看, 进来发现是另一台车" 的落差.
+  -->
+  <div id="home">
+    <div class="home-title">
+      <img class="logo" src="./src/assets/logo-home.webp" alt="曲率启动 Curvature Start" />
+      <!-- 占位: 启动时由 home.js 用 __VERSION__ 覆盖, 这里的字只在脚本跑起来前闪一帧 -->
+      <div class="ver"><span id="homeVer">v0.47.0</span> · <span id="homeTag">死斗 · 歼灭战 · 末日危机 · 玩法模式</span></div>
+    </div>
+
+    <nav class="home-menu">
+      <button data-act="play">单人游戏</button>
+      <button data-act="multi">多人模式<i class="roomdot" id="menuRoomDot"></i></button>
+      <button data-act="garage">车辆界面</button>
+      <button data-act="skin">人物皮肤</button>
+      <button data-act="help">游戏帮助</button>
+      <button data-act="profile">个人界面</button>
+    </nav>
+
+    <div class="home-deploy" id="homeDeploy">出战 · 起始车</div>
+
+    <div class="home-music">
+      <button id="btnHomeMusic"><span class="dot"></span>音乐 关</button>
+    </div>
+
+    <div class="home-credit">
+      <div id="homeCreditVer">Ver. 0.47.0</div>
+      <div id="homeCreditName"></div>
+    </div>
+  </div>
+
+  <!-- 帮助页 -->
+  <div id="helpPage" class="page">
+    <div class="page-head">
+      <h2>游戏帮助</h2>
+      <button class="page-close" data-close="helpPage">返回</button>
+    </div>
+    <div class="page-body">
+      <section>
+        <h3>目标</h3>
+        <p>把对方车上的<strong>驾驶员</strong>打倒即可获胜。车可以被打成残骸，只要人还活着，就还有翻盘的机会。反过来，一发穿甲弹穿过敞开的驾驶舱把人打倒，车再完好也算输。</p>
+      </section>
+      <section>
+        <h3>驾驶</h3>
+        <p><kbd>W</kbd><kbd>S</kbd> 油门与倒车　<kbd>A</kbd><kbd>D</kbd> 转向　<kbd>空格</kbd> 刹车　<kbd>Shift</kbd> 开火 / 推进器（按住持续）　<kbd>R</kbd> 原地复位　<kbd>右键拖动</kbd> 环视　<kbd>1</kbd>-<kbd>9</kbd> 其余引擎的分组开火　<kbd>M</kbd> 静音　<kbd>B</kbd> 返回车库</p>
+        <p class="note">方向由<strong>座椅朝向</strong>决定：座椅朝前时 W 往前开；座椅朝后时 W 变成倒车；座椅朝侧面时车会横着平移，且比前后向慢一档。<kbd>R</kbd> 只在翻车时生效：把车身扶回水平，位置留在原地，油量 / 弹药 / 血量 / 零件损伤全部不变。</p>
+      </section>
+      <section>
+        <h3>建造</h3>
+        <p>默认是<strong>编辑态</strong>：左键点车上的方块即选中，<kbd>R</kbd> 转它的朝向，<kbd>Del</kbd> 删除。点左侧零件面板进入<strong>放置态</strong>，放下一块后自动回到编辑态。右键拖动转视角，滚轮缩放。</p>
+        <p class="note">每台车必须<strong>恰好一个座椅</strong>，它决定整车方向，也是驾驶员坐的地方。座椅很脆，被打掉就没人开车了。</p>
+      </section>
+      <section>
+        <h3>武器</h3>
+        <p>弹种由<strong>装的炮</strong>决定，没有切换键。火炮打穿甲弹（远、准、单发疼）；炸弹炮打爆破弹（少、慢、冲击力最大、带溅射）；机枪打机枪弹（按住连压，靠数量累积）；火枪喷火焰（9 米，按住烧）；<strong>气炮</strong>追求击退而不是伤害；<strong>电磁炮</strong>命中让对方全部引擎失灵两秒；<strong>高射炮</strong>出厂 45 度，隔掩体砸车顶；<strong>激光炮</strong>是一根穿透光柱。每门炮是独立的一条火力通道。</p>
+        <p><strong>烟雾器</strong>在身后铺白雾，一片挡三十秒视野；<strong>电子护盾</strong>撑起蓝色罩子吸收双方弹药，代价是这段时间不能开火。这两个也算武器：一样要吃弹药、一样挂引擎、一样会过热。</p>
+        <p class="note">激光、烟雾与护盾是<strong>持续工作</strong>的：按住就在工作，扣的是每秒能量，管它的是热量。热量涨满会锁死，要等它凉回去才能再用；护盾的热量恢复比别的武器慢一倍。打掉敌方的炮，它就少一条火力通道；打烂引擎它变慢；打掉转向轮它拐不了弯。</p>
+      </section>
+      <section>
+        <h3>特殊造物</h3>
+        <p><strong>铁刺</strong>按撞击速度扎伤对方；<strong>推土铲</strong>不靠伤害，靠把对方车头撬起来——铲口要朝前，装反了只是配重。装甲分<strong>轻 / 中 / 重</strong>三档：越重越耐打，也越拖慢车。</p>
+        <p><strong>火箭推进器</strong>按住持续喷射，烧油也积热，过热要等它凉；<strong>火箭喷射器</strong>只能向下喷，给的是升力——两台能把轻车抬离地面，重车要多装几台。<strong>维修器</strong>不接引擎，但车上一台活引擎都没有它就不转；它耗油修最近的一块受损方块，打爆的方块修不回来。</p>
+        <p class="note">推土铲、推进器与喷射器都能用 <kbd>R</kbd> 转朝向：铲口朝哪就往哪撬，喷口朝哪就往反方向推。地图上散落的<strong>红色炸药桶</strong>撞到或打到都会炸，它不挂在任何车上——炸到谁算谁倒霉。</p>
+      </section>
+      <section>
+        <h3>动力组与引擎</h3>
+        <p>引擎不再是"越多越快"。<strong>速度只由动力轮的数量与大小决定</strong>：多装一只动力轮就多一份推力，装大轮子极速更高但车也更高。引擎现在管的是<strong>谁能被点着</strong>。</p>
+        <p>所有武器、推进器与喷射器都属于<strong>动力组物品</strong>，必须挂到某台引擎上才会工作。做法：选中引擎 → 点<strong>配对物品</strong> → 再点一件动力组物品；反过来也行。选中引擎或物品时会画出红线，显示它连着谁。</p>
+        <p><strong>履带轮</strong>是同样的道理，但名额按<strong>整条</strong>算：并排且同尺寸的履带轮会自动连成一条履带，整条共用一份血量，也只需要挂<strong>一台</strong>引擎。点其中任意一节去配对，挂的是整条；解绑也是整条一起摘。没挂引擎的履带不会出力——面板与场上都会橙色提示。挂上的那台引擎被打掉，这条履带就停。</p>
+        <p><strong>制弹机</strong>走另一条线：选中炮（或制弹机）→ 点<strong>配对制弹机</strong> → 再点对面那一件，画的是蓝线。它不会再自动接最近的炮——不接就是没接，面板会橙色提示。一台制弹机只喂一门炮，同炮多台会摊薄。</p>
+        <p class="note">一台引擎一个键，也是唯一的开火键：第 1 台是 <kbd>Shift</kbd>，第 2 台是 <kbd>1</kbd>，第 3 台是 <kbd>2</kbd>……最多 10 台。鼠标左键不再开火——开火只有这一条路。挂同一台引擎的炮会一起响——想要分开点射，就得装更多引擎，而每台引擎都占格子、吃重量、也能被打掉。引擎编号会自动补空位：删掉引擎2 之后再放一台，它又叫引擎2。</p>
+      </section>
+      <section>
+        <h3>曲率</h3>
+        <p>把车开快，引擎会把周围的空间拧弯，左下角的<strong>曲率槽</strong>随之积攒。槽够亮时按住 <kbd>Q</kbd>：车顺着弯曲的测地线走，转弯不再受轮胎抓地限制，掠过的炮弹也会被曲率扭开。</p>
+        <p class="note">代价是同时发生的三件事：<strong>炮闩锁死</strong>（曲率态不能开火）、车体被空间张力持续撕裂、结束后引擎过载一秒半。<br />于是它是一段<strong>退出去换位置</strong>的时间，不是一段边打边跑的爆发——槽没攒够就按 <kbd>Q</kbd> 不会有反应。</p>
+      </section>
+      <section>
+        <h3>车辆预设</h3>
+        <p>在车辆界面可以随时保存当前拼装为一套预设，并给它命名。开局前在主页选好预设，进战场开的就是那台车。</p>
+      </section>
+      <section>
+        <h3>多人模式</h3>
+        <p>主菜单的<strong>多人模式</strong>里有三件事：<strong>创建房间</strong>、<strong>加入房间</strong>、<strong>联机房间</strong>。</p>
+        <p>创建房间之后，下方会给出<strong>房号</strong>与<strong>联机网址</strong>，两个都能一键复制，发给同一个局域网里的朋友；朋友打开网址、填房号就能进来。桌面版自己就带着房间服务器，点一下就有；网页版要先双击<strong>局域网联机.bat</strong>，再用它打印的网址打开游戏。</p>
+        <p class="note">创建或加入之后，<strong>联机房间</strong>才会亮。进去可以换车、换皮肤、加人机，房主点<strong>开始对决</strong>，四个人一起进战场。退回主页不退出房间，主菜单上那一个小圆点就是<strong>还挂着一间房</strong>的意思。</p>
+      </section>
+      <section>
+        <h3>个人与称号</h3>
+        <p>主菜单最下面的<strong>个人界面</strong>里放三件事：<strong>改名</strong>、<strong>称号</strong>与<strong>战绩</strong>。名字、称号、累计战绩都属于"人"，与开哪台车无关。</p>
+        <p>每赢下一局都会记账：模式胜场、累计击杀、累计伤害、场次。达成条件就解锁一个<strong>成就</strong>，每条成就同时是一个<strong>称号</strong>：在个人页点一下戴上，再点一下摘下。</p>
+        <p class="note">称号写在名字前面，形如<strong>「初出茅庐」旅人 36</strong>，金色。房间卡、名册与场上名牌读的都是同一串字——组队时名字本身是队色，称号仍是金色，两者不会混在一起。模式称号的口径统一：在对应模式里获胜 3 次。</p>
+      </section>
+    </div>
+  </div>
+  <div id="garagePage" class="page side">
+    <div class="page-head">
+      <h2>车辆预设</h2>
+      <button class="page-close" data-close="garagePage">返回</button>
+    </div>
+    <div class="page-body">
+      <div class="garage-tabs">
+        <button id="tabMyCars" class="on">我的车辆</button>
+        <button id="tabAiCars">AI车辆图鉴</button>
+      </div>
+      <!--
+        出战车辆.
+        它既是这一局开出去的那台, 也是车库里的工作区: 动一块方块就已经落在它身上,
+        不需要先按保存. 下面的列表是 快照 —— 载入出战 / 覆盖 / 改名 / 删除.
+      -->
+      <div class="deploy-note" id="deployNote"></div>
+      <div class="preset-new" id="presetBar">
+        <input id="presetName" maxlength="16" placeholder="出战车辆的名字，如 飞虎队轻量型" />
+        <button id="btnSavePreset">存为预设</button>
+      </div>
+      <div class="preset-new" id="aiBar" hidden>
+        <input id="aiCopyName" maxlength="16" placeholder="存成预设时用的名字" />
+      </div>
+      <div id="presetList" class="preset-list"></div>
+      <p class="note" id="presetNote">出战时开的就是上面的出战车辆。改完想留住，点这一行的「覆盖」；想另存一台，用顶上的「存为预设」。</p>
+    </div>
+  </div>
+
+  <!-- 人物皮肤 -->
+  <div id="skinPage" class="page side">
+    <div class="page-head">
+      <h2>人物皮肤</h2>
+      <button class="page-close" data-close="skinPage">返回</button>
+    </div>
+    <div class="page-body">
+      <p class="note">每件衣服都是单独的一件。上装、下装、装饰各挑一件，混搭着穿。</p>
+      <!--
+        名字已搬进 个人 页.
+        皮肤页只剩 穿什么; 名字 / 称号 / 战绩都属于 人, 集中在一页里.
+      -->
+      <!--
+        每个部位一条单品列表.
+        换成 单品 而不是 色板 + 款式开关: 西装不是一种颜色, 它是一件衣服.
+        每件衣服带一张程序化画的正面小图, 于是玩家不用读名字也知道它长什么样.
+        头部只放 肤色 / 发色发型 / 表情; 帽子, 头盔, 面具, 口罩, 眼镜, 雪茄
+        全部归 装饰, 于是换面具永远不会把玩家的肤色冲掉.
+      -->
+      <div class="skin-seg" data-seg="head">
+        <div class="seg-name">头部</div>
+        <div class="cloth-grid" data-cloth="head"></div>
+      </div>
+      <div class="skin-seg" data-seg="upper">
+        <div class="seg-name">上装</div>
+        <div class="cloth-grid" data-cloth="upper"></div>
+      </div>
+      <div class="skin-seg" data-seg="lower">
+        <div class="seg-name">下装</div>
+        <div class="cloth-grid" data-cloth="lower"></div>
+      </div>
+      <div class="skin-seg" data-seg="deco">
+        <div class="seg-name">装饰</div>
+        <div class="cloth-grid" data-cloth="deco"></div>
+      </div>
+      <button id="btnSkinReset" class="wide">恢复默认</button>
+    </div>
+  </div>
+
+  <!--
+    个人.
+    名字 / 称号 / 成就 / 战绩放在同一页: 它们都属于 人, 与 车 (很多台) 无关.
+    名字输入框从 人物皮肤 搬到这里, id 不变 —— home.js 只认 id.
+  -->
+  <div id="profilePage" class="page side">
+    <div class="page-head">
+      <h2>个人界面</h2>
+      <button class="page-close" data-close="profilePage">返回</button>
+    </div>
+    <div class="page-body">
+      <div class="skin-seg name-seg">
+        <div class="seg-name">名字</div>
+        <div class="name-row">
+          <input id="pilotName" maxlength="10" placeholder="起一个名字" />
+          <button id="btnSaveName">保存</button>
+        </div>
+        <p class="note" id="nameNote">最多十个字。联机对局里会显示在人物与车辆上方，称号会加在名字前面。</p>
+      </div>
+
+      <div class="profile-seg">
+        <div class="profile-label">称号</div>
+        <div class="title-grid" id="titleGrid"></div>
+        <p class="note" id="titleNote"></p>
+      </div>
+
+      <div class="profile-seg">
+        <div class="profile-label">战绩</div>
+        <div class="stat-grid" id="statGrid"></div>
+      </div>
+
+      <div class="profile-seg">
+        <div class="profile-label">成就</div>
+        <div class="ach-grid" id="achGrid"></div>
+      </div>
+    </div>
+  </div>
+
+  <!--
+    房间卡.
+    单人对决与联机房间都用这一页: 上面三栏设置, 中间角色卡, 下面房间信息.
+    内容全部由 room.js 填, 这里只留骨架与 id.
+  -->
+  <div id="roomPage" class="page">
+    <div class="room-head">
+      <div class="t"><h2>房 间</h2><span id="roomKind">单人对决</span></div>
+      <div class="room-head-act">
+        <!-- 回主页不退房: 房号还在, 左上角那个按钮随时能回来 -->
+        <button id="roomHome">回主页</button>
+        <button id="roomExit">退出房间</button>
+      </div>
+    </div>
+    <div class="room-body">
+      <div class="sett-list">
+        <div class="sett-row">
+          <div class="sett-label">模式选择</div>
+          <div class="sett-slot" id="roomModes"></div>
+        </div>
+        <div class="sett-row">
+          <div class="sett-label">地图选择</div>
+          <div class="sett-slot" id="roomMaps"></div>
+        </div>
+        <div class="sett-row">
+          <div class="sett-label">游戏规则</div>
+          <div class="sett-slot" id="roomRules"></div>
+        </div>
+      </div>
+      <div class="room-cards" id="roomCards"></div>
+    </div>
+    <div class="room-foot">
+      <div class="codebox" id="roomCode"></div>
+      <div class="room-act">
+        <button id="roomStart">开始对决</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 造物强度三档 -->
+  <div id="tierModal">
+    <div class="mbox">
+      <div class="mhead">造物强度<span id="tierClose">关闭</span></div>
+      <div id="tierList"></div>
+    </div>
+  </div>
+
+  <!-- 造价档次: 本场能进多贵的车 -->
+  <div id="timeModal">
+    <div class="mbox">
+      <div class="mhead">对局时长<span id="timeModalClose">关闭</span></div>
+      <div class="mtip">只在带计时的模式里生效: 歼灭战与末日危机. 时间到按分数判胜.</div>
+      <div id="timeList"></div>
+    </div>
+  </div>
+
+  <div id="costModal">
+    <div class="mbox">
+      <div class="mhead">造价档次<span id="costModalClose">关闭</span></div>
+      <div class="mtip">高于本场限额的车不能出战。车库里实时显示造价与定位。</div>
+      <div id="costTierList"></div>
+    </div>
+  </div>
+
+  <!--
+    多人模式: 建房 / 加入 / 进房间.
+    建房=把自己这台机器变成房间服务器上的房主 (桌面版里服务器随程序启动, 网页版要手run bat);
+    加入=输入四位房号;
+    联机房间=已经建房或入房之后才亮, 点进去就是选车与开局的那一页.
+  -->
+  <div id="netPage" class="page">
+    <div class="netbox">
+      <div class="net-head">
+        <h2>多 人 模 式</h2>
+        <button id="netBack">返回主页</button>
+      </div>
+      <div id="netStatus" class="netstatus">正在连接房间服务器…</div>
+
+      <div id="netBody">
+        <div class="mp-grid">
+          <div class="mp-card">
+            <div class="k">创建房间</div>
+            <div class="d">在自己这台电脑上开一间房, 朋友用下面的网址进来.</div>
+            <button id="netCreate">创建房间</button>
+          </div>
+          <div class="mp-card">
+            <div class="k">加入房间</div>
+            <div class="d">问房主要一个四位房号, 填进来即可.</div>
+            <div class="mp-row">
+              <input id="netCode" maxlength="4" inputmode="numeric" placeholder="房号" />
+              <button id="netJoin">加入</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="netAddr"></div>
+      </div>
+
+      <div class="mp-foot">
+        <button id="netEnter" disabled>联机房间</button>
+        <div class="mp-hint" id="netEnterHint">创建或加入房间后, 才能进入联机房间</div>
+      </div>
+    </div>
+  </div>
+
+  <div id="outcome">
+    <div class="box">
+      <div class="res" id="outcomeText">胜 利</div>
+      <div class="sub" id="outcomeSub"></div>
+      <div class="stats" id="outcomeStats">
+        <div class="cell"><div class="k">用时</div><div class="v" id="osTime">--</div></div>
+        <div class="cell"><div class="k">命中率</div><div class="v" id="osAcc">--</div></div>
+        <div class="cell"><div class="k">造成伤害</div><div class="v" id="osDealt">--</div></div>
+      </div>
+      <div class="acts">
+        <button id="btnOutcomeAgain" class="primary">再打一局</button>
+        <button id="btnOutcomeHome">回主页</button>
+      </div>
+    </div>
+  </div>
+
+  <!--
+    临时菜单. 只在对局中按 Esc 打开, 打开期间主循环不再推进物理 ——
+    否则 停在菜单里 的时候车还在滑, 回来时已经撞墙了.
+  -->
+  <div id="pauseMenu">
+    <div class="box">
+      <h2>暂 停</h2>
+      <div class="note">对局已冻结 · 按 Esc 继续</div>
+      <button id="btnPauseResume" class="primary">继续游戏</button>
+      <button id="btnPauseAgain">再来一局</button>
+      <button id="btnPauseHome">回到主页面</button>
+      <!-- 联机时换成这一套: 不暂停, 退出只回房间, 不退房 -->
+      <button id="btnPauseRoom">回到房间</button>
+    </div>
+  </div>
+
+  <!-- 全场最佳: 标签 / 名字 / 本局数据, 结算面板之前先亮出来 -->
+  <div id="bestBanner">
+    <div class="tag">全场最佳</div>
+    <div class="nm" id="bestName"></div>
+    <div class="st">
+      <span><i id="bestKey1">命中率</i> <b id="bestAcc">--</b></span>
+      <span><i id="bestKey2">造成伤害</i> <b id="bestDealt">--</b></span>
+    </div>
+  </div>
+
+  <div id="loading">
+    <h1>曲 率 启 动</h1>
+    <p>正在装载物理世界</p>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
+
+
+

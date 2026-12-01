@@ -1,0 +1,29 @@
+{
+  "name": "curvature",
+  "private": true,
+  "version": "0.47.0",
+  "type": "module",
+  "description": "曲率启动 - 3D 方块造车对战",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "build:single": "vite build --config vite.config.single.js",
+    "lan": "node server/lan-server.mjs",
+    "sync": "npm run build:single && node desktop/sync.mjs",
+    "exe": "npm run build:single && node desktop/build.mjs"
+  },
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "^0.14.0",
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.3.0",
+    "electron": "^33.4.11",
+    "vite": "^5.4.0",
+    "vite-plugin-singlefile": "^2.3.4"
+  }
+}
+
+
+

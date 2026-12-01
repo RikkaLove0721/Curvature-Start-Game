@@ -1,0 +1,12 @@
+node_modules/
+dist/
+release/
+.shot/
+.devlog.txt
+*.log
+.DS_Store
+desktop/build/
+desktop/exe/
+desktop/out/
+temp/
+*.timestamp-*.mjs
