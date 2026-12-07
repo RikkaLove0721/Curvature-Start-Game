@@ -6,11 +6,12 @@
  *   B 油 / 弹药 / 血量 / 零件损伤 / 出生点 一概不变
  *   C 没翻车时按 R 什么都不做 (不能变成一脚免费的急刹)
  *   D 车已经炸了就不再扶
+ *   E 两秒前摇 + 两秒后摇: 前摇不扶正, 后摇锁油门, 连按不重开计时
  *
  * 运行: node test/upright.mjs
  */
 import RAPIER from '@dimforge/rapier3d-compat';
-import { createPhysics, stepPhysics, uprightCar } from '../src/physics.js';
+import { createPhysics, stepPhysics, uprightCar, requestUpright } from '../src/physics.js';
 import { CONFIG } from '../src/config.js';
 import { compile, starterBlueprint } from '../src/parts.js';
 
@@ -159,6 +160,78 @@ function flip(p, car, yaw) {
   const ok = uprightCar(car, p);
   line(`  ok=${ok}  up=${upY(car.chassis.rotation()).toFixed(2)}`);
   if (ok) bad('已经炸掉的车还被扶正了');
+}
+
+/* ---------- E. 两秒前摇 + 两秒后摇 ---------- */
+{
+  line('\n=== E. 前摇后摇 ===');
+  const p = makeCar();
+  const car = p.player;
+  flip(p, car, 0.3);
+
+  const started = requestUpright(car, p);
+  line(`  按 R: started=${started} phase=${car.uprightPhase} timer=${car.uprightTimer}`);
+  if (!started) bad('翻车之后按 R 没有进入前摇');
+  if (car.uprightPhase !== 'windup') bad('按 R 之后不是前摇阶段');
+  if (Math.abs(car.uprightTimer - CONFIG.reset.windup) > 1e-6) bad('前摇不是两秒');
+  const again = requestUpright(car, p);
+  line(`  前摇中再按 R: ${again} timer=${car.uprightTimer}`);
+  if (again) bad('连按 R 把前摇重开了');
+  if (Math.abs(car.uprightTimer - CONFIG.reset.windup) > 1e-6) bad('连按 R 刷新了前摇计时');
+
+  /* 前摇 1.9 秒: 车还躺着, 也不该被 throttle 开走 */
+  let steps = Math.round((CONFIG.reset.windup - 0.1) / CONFIG.fixedDt);
+  for (let i = 0; i < steps; i++) stepPhysics(p, [{ ...IDLE, throttle: 1 }]);
+  line(`  前摇 ${(steps * CONFIG.fixedDt).toFixed(2)}s: up=${upY(car.chassis.rotation()).toFixed(2)} phase=${car.uprightPhase}`);
+  if (car.uprightPhase !== 'windup') bad('前摇还没走完就扶正了');
+  if (upY(car.chassis.rotation()) > 0.5) bad('前摇期间车身已经自己正过来了');
+
+  /* 补满前摇: 扶正, 进入后摇 */
+  for (let i = 0; i < 8; i++) stepPhysics(p, [{ ...IDLE, throttle: 1 }]);
+  line(`  前摇结束: up=${upY(car.chassis.rotation()).toFixed(3)} phase=${car.uprightPhase} timer=${car.uprightTimer.toFixed(2)}`);
+  if (upY(car.chassis.rotation()) < 0.999) bad('前摇结束没有扶正');
+  if (car.uprightPhase !== 'recover') bad('扶正之后没有进入后摇');
+
+  /* 后摇一秒: 全油门也不动 */
+  const r0 = car.chassis.translation();
+  steps = Math.round(1.0 / CONFIG.fixedDt);
+  for (let i = 0; i < steps; i++) stepPhysics(p, [{ ...IDLE, throttle: 1 }]);
+  const r1 = car.chassis.translation();
+  const moved = Math.hypot(r1.x - r0.x, r1.z - r0.z);
+  line(`  后摇 1.0s 全油门位移 ${moved.toFixed(3)} m`);
+  if (car.uprightPhase !== 'recover') bad('后摇一秒就结束了');
+  if (moved > 0.25) bad('后摇期间油门没有被锁');
+
+  /* 走完后摇: 操控交还, 车能开走 */
+  for (let i = 0; i < 75; i++) stepPhysics(p, [{ ...IDLE, throttle: 1 }]);
+  if (car.uprightPhase) bad('后摇走完没有解除锁定');
+  const s0 = car.chassis.translation();
+  for (let i = 0; i < 90; i++) stepPhysics(p, [{ ...IDLE, throttle: 1 }]);
+  const s1 = car.chassis.translation();
+  const moved2 = Math.hypot(s1.x - s0.x, s1.z - s0.z);
+  line(`  后摇结束再全油门 1.5s 位移 ${moved2.toFixed(2)} m`);
+  if (moved2 < 2) bad('后摇结束之后车开不动');
+}
+
+/* ---------- F. 侧躺但没完全底朝天也能按 R ---------- */
+{
+  line('\n=== F. 侧躺门限 ===');
+  const tilt = (car, deg) => {
+    const h = (deg * Math.PI) / 180 / 2;
+    car.chassis.setRotation({ x: 0, y: 0, z: Math.sin(h), w: Math.cos(h) }, true);
+  };
+
+  const p1 = makeCar();
+  tilt(p1.player, 50);
+  const ok50 = requestUpright(p1.player, p1);
+  line(`  侧倾 50 度: up=${upY(p1.player.chassis.rotation()).toFixed(2)} 按 R=${ok50}`);
+  if (!ok50) bad('侧倾 50 度已经卡住, 按 R 却不认');
+
+  const p2 = makeCar();
+  tilt(p2.player, 30);
+  const ok30 = requestUpright(p2.player, p2);
+  line(`  侧倾 30 度: up=${upY(p2.player.chassis.rotation()).toFixed(2)} 按 R=${ok30}`);
+  if (ok30) bad('侧倾 30 度还正常行驶, 不该白给一次复位');
 }
 
 line('\n=== 结论 ===');

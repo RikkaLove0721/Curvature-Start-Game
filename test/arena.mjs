@@ -47,7 +47,8 @@ function seededRand(seed) {
     if (ids.has(a.id)) problems.push(`场地 id 重复: ${a.id}`);
     ids.add(a.id);
     if (!profileNames().includes(a.terrain)) problems.push(`场地 ${a.id} 的地形剖面不存在`);
-    if (!a.barriers.length) problems.push(`场地 ${a.id} 一面掩体都没有`);
+    if (!a.barriers.length && a.id !== 'intel') problems.push(`场地 ${a.id} 一面掩体都没有`);
+    if (a.id === 'intel' && a.barriers.length) problems.push('货运场是推箱专用, 不能有掩体挡路');
   }
   if (ARENAS.length < 3) problems.push('场地少于三张');
   if (getArena('不存在').id !== ARENAS[0].id) problems.push('查不到的场地没有退回第一张');

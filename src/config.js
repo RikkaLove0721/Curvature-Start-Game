@@ -180,12 +180,26 @@ export const CONFIG = {
    */
   reset: {
     /*
-     * 车顶朝上的分量低于这个值才视为翻车. 0.5 大约等于侧倾六十度以上:
-     * 正常行驶时按 R 不能变成一脚免费的急刹.
+     * 车顶朝上的分量低于这个值才视为翻车. 0.8 大约等于侧倾三十七度:
+     * 车卡在斜坡或侧躺时按 R 仍然能自救, 正常行驶按 R 不能变成一脚免费的急刹.
      */
-    upY: 0.5,
+    upY: 0.8,
+    /*
+     * 扶正之后 仍然算躺着 的门限, 比 upY 更低.
+     * 后摇里车停在坡上时 upY 可能只有 0.7, 用 upY 判会立刻取消后摇,
+     * 于是玩家按了 R 却只锁了半秒.
+     */
+    levelY: 0.5,
     /* 扶正后车底离地的最小余量, 给轮胎一点落地的空间 */
     clearance: 0.08,
+    /*
+     * 复位的前摇与后摇, 单位秒.
+     *
+     * 气炮这类武器靠 把车打翻 吃饭; 秒扶正等于把翻车这件事的代价抹成零.
+     * 前摇两秒车还躺着, 后摇两秒方向 / 油门 / 开火全锁, 一共四秒的活靶子.
+     */
+    windup: 2.0,
+    recover: 2.0,
   },
 
   combat: {
@@ -747,7 +761,7 @@ export const CONFIG = {
      * 因此必须按转向需求主动限速: 急转时降到 turnSpeed, 直追时放到 cruiseSpeed.
      */
     turnSpeed: 6.0,
-    cruiseSpeed: 21,
+    cruiseSpeed: 23,
     /*
      * 走桥时的限速.
      *
@@ -775,8 +789,8 @@ export const CONFIG = {
     /* 机动性低于该比例视为被打瘸, 减速并放弃冲撞节奏 */
     crippleMobility: 0.5,
     /* 开炮后到下一发的额外间隔, 叠在武器冷却之上, 让炮声不是节拍器 */
-    fireGapMin: 0.3,
-    fireGapMax: 0.7,
+    fireGapMin: 0.18,
+    fireGapMax: 0.42,
     /* 目标机动性低于该比例时换爆破弹拆轮子, 高于则用穿甲弹打装甲 */
     splashMobility: 0.8,
     /* 远于该距离一律用穿甲弹: 爆破弹初速低, 三十米外下坠超过三米, 全打在地上 */
@@ -808,7 +822,7 @@ export const PERSONALITIES = {
     arcSpeed: 0,
     ramSpeed: 14,
     ramRange: 7,
-    fireRange: 13,
+    fireRange: 15,
     /* 枪法取向. 与难度相乘: 人格决定 这支队伍的枪稳不稳, 难度决定 这一档的绝对水平 */
     spreadScale: 1.1,
     /* 撞车后倒退拉开的时长, 撞角比另外两种更短, 于是压迫感更强 */
@@ -824,7 +838,7 @@ export const PERSONALITIES = {
     arcSpeed: 0.62,
     ramSpeed: 10,
     ramRange: 6,
-    fireRange: 26,
+    fireRange: 29,
     spreadScale: 1.0,
     backoff: 1.0,
   },
@@ -838,7 +852,7 @@ export const PERSONALITIES = {
     arcSpeed: 0.3,
     ramSpeed: 8,
     ramRange: 5,
-    fireRange: 38,
+    fireRange: 42,
     /* 炮台是拿来远远点名的, 枪必须稳, 否则这个人格在二十米外就是个气氛组 */
     spreadScale: 0.5,
     backoff: 1.25,
@@ -879,7 +893,7 @@ export const DIFFICULTY = {
       bodyDensity: 262,
     },
     spread: 0.066,
-    reactDelay: 0.26,
+    reactDelay: 0.18,
   },
   master: {
     key: 'master',

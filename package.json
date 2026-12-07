@@ -1,7 +1,7 @@
 {
   "name": "curvature",
   "private": true,
-  "version": "0.47.0",
+  "version": "0.48.5",
   "type": "module",
   "description": "曲率启动 - 3D 方块造车对战",
   "scripts": {

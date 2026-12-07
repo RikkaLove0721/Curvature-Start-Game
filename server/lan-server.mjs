@@ -16,6 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
+import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -29,6 +30,8 @@ const MAX_SEATS = 4;
 const ROOM_TTL_MS = 2 * 60 * 60 * 1000;
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+/* 公网一键更新口令. 未设置时不开放 /api/deploy */
+const DEPLOY_TOKEN = process.env.DEPLOY_TOKEN || '';
 
 /* ---------------------------------------------------------------- 房间 */
 
@@ -329,6 +332,13 @@ function log(text) {
   console.log(`[${t}] ${text}`);
 }
 
+function isDeployToken(value) {
+  if (!DEPLOY_TOKEN) return false;
+  const a = Buffer.from(String(value || ''));
+  const b = Buffer.from(DEPLOY_TOKEN);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
 let cached = { file: '', mtime: 0, body: null };
 
 function gameHtml(file) {
@@ -364,9 +374,63 @@ export function startLanServer(opts = {}) {
     const pathname = (req.url || '/').split('?')[0].split('#')[0];
 
     if (pathname === '/api/lanip') {
-      const body = JSON.stringify({ port: actualPort, ips: lanIps(actualPort) });
+      /* 公网部署时不要回内网网卡地址: 客户端会把它当成可发给朋友的网址 */
+      const ips = process.env.PUBLIC_MODE === '1' ? [] : lanIps(actualPort);
+      const body = JSON.stringify({ port: actualPort, ips });
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       res.end(body);
+      return;
+    }
+
+    if (pathname === '/api/deploy') {
+      if (req.method !== 'POST' || !isDeployToken(req.headers['x-deploy-token'])) {
+        res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ ok: false, error: 'forbidden' }));
+        return;
+      }
+
+      const chunks = [];
+      let bytes = 0;
+      let tooLarge = false;
+      req.on('data', (chunk) => {
+        bytes += chunk.length;
+        if (bytes > 32 * 1024 * 1024) {
+          tooLarge = true;
+          req.destroy();
+          return;
+        }
+        chunks.push(chunk);
+      });
+      req.on('end', () => {
+        if (tooLarge) return;
+        const tmp = path.join(os.tmpdir(), `curvature-deploy-${Date.now()}.tgz`);
+        try {
+          fs.writeFileSync(tmp, Buffer.concat(chunks));
+        } catch (err) {
+          res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: `写入临时包失败: ${err.message}` }));
+          return;
+        }
+        execFile('tar', ['-xzf', tmp, '-C', ROOT], { timeout: 30000 }, (err) => {
+          try {
+            fs.unlinkSync(tmp);
+          } catch (cleanupErr) {
+            /* 临时文件删不掉不影响本次部署 */
+          }
+          if (err) {
+            res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: `解包失败: ${err.message}` }));
+            return;
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+          res.end(JSON.stringify({ ok: true, bytes }));
+          /* systemd 的 Restart=always 会把这个进程重新拉起来 */
+          setTimeout(() => process.exit(0), 800);
+        });
+      });
+      req.on('error', () => {
+        /* 客户端断开时不用回包 */
+      });
       return;
     }
 
@@ -435,7 +499,7 @@ export function startLanServer(opts = {}) {
         console.log(`  本机:   http://127.0.0.1:${actualPort}`);
         for (const ip of ips) console.log(`  局域网: http://${ip}:${actualPort}`);
         console.log('');
-        console.log('  把 局域网 那一行发给朋友, 打开后点 多人模式 → 输入房号加入.');
+        console.log('  把 局域网 那一行发给朋友, 打开后点 多人游戏 → 输入房号加入.');
         console.log('  按 Ctrl+C 停止.');
         console.log('');
       }

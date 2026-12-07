@@ -1271,9 +1271,51 @@ export function createRoom(opts) {
 
   bindLobby();
 
+  /*
+   * 长槽拖拽: 模式 / 地图 / 规则 三行在窄屏上装不下.
+   * 滚轮横翻有不小的学习成本, 鼠标按住往左右拖才是本能动作;
+   * 拖动超过 4px 就吞掉随后的 click, 否则一次拖动会顺手选中手指下的选项.
+   * 不在这里 setPointerCapture: 捕获会把 pointerup 改派到槽上, 于是 click
+   * 落在槽而不是按钮, 单击选项就失效了. 移动与抬起挂到 window, 松手再摘.
+   */
+  function enableSlotDrag(slot) {
+    if (!slot) return;
+    let drag = null;
+    const onMove = (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const dx = e.clientX - drag.x;
+      if (Math.abs(dx) > 4) drag.moved = true;
+      if (drag.moved) slot.scrollLeft = drag.left - dx;
+    };
+    const onUp = (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const moved = drag.moved;
+      drag = null;
+      slot.classList.remove('dragging');
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      if (!moved) return;
+      const stop = (ev) => { ev.preventDefault(); ev.stopPropagation(); };
+      slot.addEventListener('click', stop, { capture: true, once: true });
+      setTimeout(() => slot.removeEventListener('click', stop, true), 80);
+    };
+    slot.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      if (slot.scrollWidth <= slot.clientWidth) return;
+      drag = { id: e.pointerId, x: e.clientX, left: slot.scrollLeft, moved: false };
+      slot.classList.add('dragging');
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    });
+    slot.addEventListener('dragstart', (e) => e.preventDefault());
+  }
+
   /* 鼠标滚轮横向翻页: 选项多到装不下时, 长槽可以左右滑 */
   for (const slot of [el.modes, el.maps, el.rules]) {
     if (!slot) continue;
+    enableSlotDrag(slot);
     slot.addEventListener('wheel', (e) => {
       if (slot.scrollWidth <= slot.clientWidth) return;
       e.preventDefault();

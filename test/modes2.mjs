@@ -97,6 +97,10 @@ function run(p, steps, inputs = IDLE) {
   const arena = getArena('redlight');
   check(arena.id === 'redlight', 'redlight 场地取不到');
   check(arena.spawnLine && arena.spawnLine.length === 6, '木头人要有六条出生线');
+  const ia = getArena('intel');
+  check(getMode('intel').arena === 'intel', '情报箱要锁在自己的开阔场地上');
+  check(ia.id === 'intel' && ia.barriers.length === 0, '情报箱场地不能有掩体挡路');
+  check(ia.spawnPads && ia.spawnPads.length >= 4, '情报箱场地要够多出生垫');
   line(`  上限 ${MAX_SEATS} 座 / ${MAX_BOTS} 台人机`);
   check(MAX_SEATS === 6, '座位上限应为 6');
   check(MAX_BOTS === 5, '人机上限应为 5');
@@ -333,20 +337,24 @@ function run(p, steps, inputs = IDLE) {
     const ux = dx / dl;
     const uz = dz / dl;
 
-    /* 背面 (远离基地的那一侧): 目标几乎就是基地 */
+    /* 背面 (远离基地的那一侧): 目标要贴在箱子后沿, 跟着箱子走 */
     park(p, 0, st.crate.x - ux * 8, st.crate.z - uz * 8);
     const back = st.impl.tactics(st, p, 0);
-    const dBack = Math.hypot(back.x - enemy.x, back.z - enemy.z);
-    line(`  站在箱子背面: 目标离敌家 ${dBack.toFixed(0)}m`);
+    const backAlong = (back.x - st.crate.x) * ux + (back.z - st.crate.z) * uz;
+    const backSide = Math.abs((back.x - st.crate.x) * -uz + (back.z - st.crate.z) * ux);
+    line(`  站在箱子背面: 目标在箱子后 ${(-backAlong).toFixed(1)}m, 侧偏 ${backSide.toFixed(1)}m`);
     check(back && back.hold === false, '情报箱模式要给 AI 一个目标点');
-    check(dBack < 14, '站在箱子背面时 AI 应该直接往敌家推');
+    check(backAlong < -1 && backAlong > -5, '站在箱子背面时 AI 目标要贴着箱子后沿');
+    check(backSide < 1, '站在箱子背面时 AI 目标不该偏到侧面');
 
-    /* 正面 (已经越到基地那一侧): 先绕, 目标不是直接冲基地 */
+    /* 正面 (已经越到基地那一侧): 先绕到 箱子背后 + 侧面, 目标不是直接冲基地 */
     park(p, 0, st.crate.x + ux * 8, st.crate.z + uz * 8);
+    p.cars[0].intelPhase = '';
+    p.cars[0].intelSide = 0;
     const front = st.impl.tactics(st, p, 0);
-    const dFront = Math.hypot(front.x - enemy.x, front.z - enemy.z);
-    line(`  站在箱子正面: 目标离敌家 ${dFront.toFixed(0)}m (先绕到背面)`);
-    check(dFront > 8, '站在箱子正面时 AI 不该继续往自家方向顶');
+    const frontAlong = (front.x - st.crate.x) * ux + (front.z - st.crate.z) * uz;
+    line(`  站在箱子正面: 目标在箱子后 ${(-frontAlong).toFixed(1)}m (先绕到背面)`);
+    check(frontAlong < -5, '站在箱子正面时 AI 目标要绕到箱子背后');
   }
 
   /* 撞一下: 箱子动, 归属换成撞的人 */

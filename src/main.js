@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { CONFIG, AUTHOR, PERSONALITIES, DIFFICULTY } from './config.js';
-import { createPhysics, stepPhysics, respawnCar, uprightCar } from './physics.js';
+import { createPhysics, stepPhysics, respawnCar, requestUpright } from './physics.js';
 import { riderRatio } from './rider.js';
 import { AIDriver } from './ai.js';
 import { GameScene } from './scene.js';
@@ -91,6 +91,10 @@ const curveBar = document.getElementById('curveBar');
 const curveText = document.getElementById('curveText');
 const curveWrap = document.getElementById('curveWrap');
 const hullText = document.getElementById('hullText');
+const flipHud = document.getElementById('flipHud');
+const flipLabel = document.getElementById('flipLabel');
+const flipTime = document.getElementById('flipTime');
+const flipFill = document.getElementById('flipFill');
 
 const paletteEl = document.getElementById('palette');
 const stCells = document.getElementById('stCells');
@@ -257,7 +261,7 @@ try {
     onPlay: () => {
       openSoloRoom();
     },
-    /* 多人模式: 开的是 建房 / 加入 那一页; 页面自己会去连本地房间服务器 */
+    /* 多人游戏: 开的是 建房 / 加入 那一页; 页面自己会去连本地房间服务器 */
     onMulti: () => {
       openNetLobby();
     },
@@ -373,7 +377,7 @@ try {
   if (DEBUG) window.__startBattle = startBattle;
 
   /*
-   * 主菜单上的 多人模式 一项要能看出 我还挂着一间房:
+   * 主菜单上的 多人游戏 一项要能看出 我还挂着一间房:
    * 退到主页不退出房间, 于是那一个小圆点就是 回房间的入口还在 的提示.
    */
   function updateNetButton() {
@@ -396,7 +400,7 @@ try {
     home.hide();
     document.body.classList.add('home');
     document.body.classList.remove('building');
-    /* 一进多人模式就去连房间服务器: 状态栏不该写着 正在连接 却根本没发起连接 */
+    /* 一进多人游戏就去连房间服务器: 状态栏不该写着 正在连接 却根本没发起连接 */
     net.connect();
     if (room) {
       room.openLobby();
@@ -438,7 +442,7 @@ try {
   net.on('status', () => room.renderLobby());
   net.on('lan', () => room.renderLobby());
   /*
-   * 建房 / 入房之后留在多人模式页, 而不是直接跳进房间:
+   * 建房 / 入房之后留在多人游戏页, 而不是直接跳进房间:
    * 玩家要先把 房号 + 联机网址 看清楚, 复制给朋友, 再点 联机房间 去选车.
    */
   net.on('created', () => {
@@ -483,7 +487,7 @@ try {
   net.on('reset', (d) => {
     if (!netBattle || !netBattle.isHost || !physics) return;
     const car = netBattle.cars[(d.seat | 0) || 0];
-    if (car) uprightCar(car, physics);
+    if (car) requestUpright(car, physics);
   });
   net.on('snap', (s2) => {
     if (netBattle && !netBattle.isHost) netBattle.receiveSnapshot(s2);
@@ -2890,6 +2894,20 @@ try {
     const v = physics.player.chassis.linvel();
     hudSpeed.textContent = Math.round(Math.hypot(v.x, v.z) * 3.6);
 
+    /* 复位前摇 / 后摇: 两段都显示倒计时, 否则按 R 之后像键没反应 */
+    const upPhase = physics.player.uprightPhase;
+    if (flipHud) {
+      flipHud.classList.toggle('on', !!upPhase);
+      flipHud.classList.toggle('recover', upPhase === 'recover');
+      if (upPhase) {
+        const total = upPhase === 'windup' ? CONFIG.reset.windup : CONFIG.reset.recover;
+        const left = Math.max(0, physics.player.uprightTimer || 0);
+        flipLabel.textContent = upPhase === 'windup' ? '复位准备 · 车还躺着' : '复位后摇 · 操控锁定';
+        flipTime.textContent = `${left.toFixed(1)}s`;
+        flipFill.style.width = `${Math.min(100, (1 - left / total) * 100).toFixed(1)}%`;
+      }
+    }
+
     /* 油量: 上限随油箱存活数变化, 所以每帧都按当前上限算比例 */
     const f = physics.player.fuel;
     if (f) {
@@ -3027,20 +3045,28 @@ try {
       if (mode === 'drive') showToast(muted ? '已静音' : '声音已开', 1.6);
     }
     /*
-     * R: 原地复位.
+     * R: 原地复位, 带两秒前摇与两秒后摇.
      *
-     * 车翻过去之后把车身扶回水平, 位置留在原地, 油 / 弹 / 血量 / 零件损伤
-     * 一概不动 (见 physics.uprightCar). 车没翻时什么都不做 ——
-     * 这个键不是一脚免费的急刹.
+     * 车翻过去之后要等两秒才扶正, 扶正后再锁两秒方向 / 油门 / 开火.
+     * 气炮这类靠 把车打翻 吃饭的武器, 因此有四秒补刀窗口; 秒扶正等于
+     * 把翻车的代价抹成零. 位置留在原地, 油 / 弹 / 血量 / 零件损伤不动.
      *
      * 联机时客机的车由房主推进, 自己改本地位姿会被下一份快照打回去:
-     * 于是只发一条复位请求, 由房主在权威车上执行.
+     * 于是只发一条复位请求, 由房主在权威车上执行同一套前摇 / 后摇.
      */
-    if (e.code === 'KeyR' && mode === 'drive' && physics && !paused && !physics.outcome) {
+    if (e.code === 'KeyR' && !e.repeat && mode === 'drive' && physics && !paused && !physics.outcome) {
       if (netBattle && !netBattle.isHost) {
         netBattle.requestReset();
-      } else if (uprightCar(physics.player, physics)) {
-        showToast('已原地复位 · 车辆状态不变', 1.6);
+        showToast('已请求复位 · 前摇 2 秒 + 后摇 2 秒', 2.2);
+      } else if (requestUpright(physics.player, physics)) {
+        showToast('复位准备 · 2 秒后扶正, 再锁操控 2 秒', 2.2);
+      } else if (physics.player.uprightPhase) {
+        showToast('复位已经在前摇 / 后摇里', 1.4);
+      } else if (physics.player.wrecked || physics.player.blown) {
+        showToast('车已报废 · 不能复位', 1.6);
+      } else {
+        /* 车没翻时按 R 不能悄悄没反应: 玩家只会以为按键坏了 */
+        showToast('车没翻 · 不用复位', 1.4);
       }
     }
   });

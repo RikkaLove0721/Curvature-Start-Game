@@ -17,7 +17,7 @@
  *
  * 快照里除了位姿, 还必须带上 所有会改变 HUD 与画面 的运行时状态:
  * 规则机 (时钟 / 分数 / 复活), 丧尸, 轰炸圈, 木桶与补给, 断下来的碎块,
- * 每台车的油量 / 弹药 / 损伤 / 曲率 / 护盾. 客机不跑物理, 本地那份
+ * 每台车的油量 / 弹药 / 损伤 / 曲率 / 护盾 / 复位阶段. 客机不跑物理, 本地那份
  * 只会在开局时等于房主; 不逐项同步, 玩家就会看到 满油满弹 与 停在原地的计时.
  */
 
@@ -343,6 +343,13 @@ export class NetBattle {
         shield,
         stats,
         curve,
+        /*
+         * 复位阶段必须下发: 客机不跑权威物理, 没有这两项就看不到
+         * 两秒前摇 / 两秒后摇, HUD 与车身摆动都会缺席.
+         * 客机只读, 真正扶正与输入锁仍由房主执行.
+         */
+        car.uprightPhase || '',
+        r2(car.uprightTimer || 0),
       ];
     });
 
@@ -621,6 +628,14 @@ export class NetBattle {
       const view = this.scene && this.scene.views.get(car.id);
 
       if (a[13]) car.chassis.setLinvel({ x: a[13][0], y: a[13][1], z: a[13][2] }, true);
+
+      /*
+       * 复位阶段是 表现 + 锁输入 的状态, 不是位置.
+       * 房主每帧推进, 客机只把阶段与剩余秒数抄过来:
+       * 这样 HUD 倒计时与车身前后俯仰摆动在客机上也成立.
+       */
+      car.uprightPhase = a[21] || '';
+      car.uprightTimer = a[22] || 0;
 
       if (a[14] != null && a[14] >= 0 && car.fuel) car.fuel.value = a[14];
 

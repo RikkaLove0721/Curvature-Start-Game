@@ -1,6 +1,6 @@
 /* @file src/ai.js | AI 驾驶与开火 | 见 .agents/MAP.md */
 import { CONFIG, PERSONALITIES, DIFFICULTY } from './config.js';
-import { resetCar } from './physics.js';
+import { resetCar, requestUpright } from './physics.js';
 import { mobility } from './damage.js';
 import { gunMuzzle, elevCapOf } from './weapons.js';
 import { WEAPONS, totalAmmo } from './guns.js';
@@ -157,14 +157,27 @@ export class AIDriver {
       return inp;
     }
 
-    /* 翻车自救: 位置回正, 自动触发 */
+    /* 已经进入复位前摇 / 后摇: 和玩家一样交还操控, 由物理层锁输入 */
+    if (this.self.uprightPhase) {
+      inp.steer = 0;
+      inp.throttle = 0;
+      inp.brake = true;
+      return inp;
+    }
+
+    /*
+     * 翻车自救: 和玩家按 R 一样, 原地扶正, 不传送回出生点.
+     *
+     * 先自己挣扎 A.flipDuration 秒, 再走 requestUpright 的两秒前摇,
+     * 扶正后还有两秒后摇. 人机不会凭空多出一条 回到出生点 + 补油 的捷径,
+     * 残骸留在原地, 打翻它的那一方有四秒补刀窗口.
+     */
     if (upOf(body.rotation()) < A.flipUpY) {
       this.flipTime += dt;
       inp.steer = 0;
       inp.throttle = 0;
       inp.brake = true;
-      if (this.flipTime > A.flipDuration) {
-        resetCar(this.self);
+      if (this.flipTime > A.flipDuration && requestUpright(this.self)) {
         this.flipTime = 0;
       }
       return inp;
@@ -220,6 +233,15 @@ export class AIDriver {
           ? Math.min(baseKeep, Math.max(3, this.aimRange * A.aim.keepFactor))
           : baseKeep;
     const ramSpeed = this.crippled ? 5 : P.ramSpeed;
+    /*
+     * 玩法模式的强制目标点.
+     *
+     * 模式目标可能在对岸, 所以寻路要按它算, 不能按 对手 算:
+     * 情报箱在岛心而对手在另一座岛时, 按对手算出来的桥会通向错误方向.
+     */
+    const forced = this.self && this.self.modeGoto;
+    /* 强制目标不是 对手, 不该再按 与对手的期望距离 收油 */
+    if (forced && forced.direct) keep = 0;
 
     /*
      * 什么时候该撞.
@@ -261,7 +283,7 @@ export class AIDriver {
      * 海岛图的两台车常常不在同一座岛上, 这时候 走向目标 等于 走向海里.
      * _navPoint 返回 下一座桥的桥头; 没有它 (同岛 / 无水的图) 就照旧追人.
      */
-    const navPoint = this._navPoint(dt, sp, tp);
+    const navPoint = this._navPoint(dt, sp, forced || tp);
     this.routing = !!navPoint;
     if (navPoint) {
       standX = navPoint.x;
@@ -301,12 +323,16 @@ export class AIDriver {
      * 已经站在点上时 hold 为真: 把速度收到零, 车头仍咬目标, 于是
      * 抢核心的那三秒里炮还在响.
      */
-    const forced = this.self && this.self.modeGoto;
     this.modeHold = false;
+    this.modeSlow = 0;
     if (forced) {
-      standX = forced.x;
-      standZ = forced.z;
-      this.modeHold = !!forced.hold;
+      /* 走桥时先朝桥头, 到了对岸再切回模式目标 */
+      if (!navPoint) {
+        standX = forced.x;
+        standZ = forced.z;
+      }
+      this.modeHold = !!forced.hold && !navPoint;
+      this.modeSlow = navPoint ? 0 : forced.slow || 0;
     }
 
     const dx = standX - sp.x;
@@ -377,6 +403,8 @@ export class AIDriver {
     if (this.modeHold) {
       vCap = Math.min(vCap, dist < 3 ? 0 : dist * 0.45);
     }
+    /* 模式给了限速 (例如推情报箱): 慢速贴上去, 别一脚把箱子顶飞 */
+    if (this.modeSlow > 0) vCap = Math.min(vCap, this.modeSlow);
 
     let throttle;
     let brake = false;

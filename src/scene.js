@@ -354,6 +354,20 @@ class CarView {
     this.group.quaternion.set(r.x, r.y, r.z, r.w);
 
     /*
+     * 复位前摇 / 后摇的 前后摇.
+     *
+     * 只摆渲染层, 不动物理刚体: 物理上的车要么还躺着, 要么已经扶正;
+     * 往刚体上加扭矩会把一次复位变成一次自翻. 幅度压在一两度以内,
+     * 读感是 车在使劲 / 车在晃, 而不是 车又翻了.
+     */
+    if (car.uprightPhase) {
+      const dur = car.uprightPhase === 'windup' ? CONFIG.reset.windup : CONFIG.reset.recover;
+      const k = 1 - Math.max(0, Math.min(1, (car.uprightTimer || 0) / dur));
+      const amp = car.uprightPhase === 'windup' ? 0.11 : 0.06;
+      this.group.rotateX(Math.sin(k * Math.PI * 4) * amp);
+    }
+
+    /*
      * 曲率壳的显隐与转动.
      *
      * 不跟车身走同一个四元数: 壳要自己慢慢转, 否则它跟着车一起翻滚,

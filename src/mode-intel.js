@@ -36,6 +36,28 @@ export const INTEL = {
   touchScore: 0.4,
 };
 
+/*
+ * 箱子不能穿墙.
+ *
+ * 箱子是纯数据, 没有刚体; 不挡的话它会被顶进掩体里面, 玩家和 AI
+ * 都够不着, 一局就卡死在那里. 掩体是带朝向的立方体, 这里把箱心
+ * 转到掩体本地坐标里判矩形, 半径按箱子半径外扩.
+ */
+function hitsBarrier(physics, x, z, r = INTEL.r) {
+  const list = (physics && physics.barriers) || [];
+  for (const b of list) {
+    if (!b || b.dead || !b.spawn) continue;
+    const dx = x - b.spawn.x;
+    const dz = z - b.spawn.z;
+    const cy = Math.cos(b.yaw || 0);
+    const sy = Math.sin(b.yaw || 0);
+    const lx = dx * cy - dz * sy;
+    const lz = dx * sy + dz * cy;
+    if (Math.abs(lx) <= (b.w || 0) / 2 + r && Math.abs(lz) <= (b.d || 0) / 2 + r) return true;
+  }
+  return false;
+}
+
 export const intelMode = {
   create(opts) {
     const seats = opts.seats || 0;
@@ -97,6 +119,7 @@ export const intelMode = {
         const z = Math.sin(ang) * r;
         const w = physics.water;
         if (w && w.isWaterAt && w.isWaterAt(x, z)) continue;
+        if (hitsBarrier(physics, x, z, INTEL.r + 1.5)) continue;
         let clear = true;
         for (const car of cars) {
           const t = car && car.spawn ? car.spawn : car && car.chassis.translation();
@@ -125,8 +148,17 @@ export const intelMode = {
     const damp = Math.exp(-INTEL.drag * dt);
     c.vx *= damp;
     c.vz *= damp;
+    const oldX = c.x;
+    const oldZ = c.z;
     c.x += c.vx * dt;
     c.z += c.vz * dt;
+    /* 撞到掩体就停在墙外, 速度反弹一小截, 不让箱子钻进墙里 */
+    if (hitsBarrier(physics, c.x, c.z)) {
+      c.x = oldX;
+      c.z = oldZ;
+      c.vx *= -0.25;
+      c.vz *= -0.25;
+    }
 
     /* 出界就弹回来 */
     const rad = Math.hypot(c.x, c.z);
@@ -165,8 +197,15 @@ export const intelMode = {
       c.vz = nz * mag + v.z * 0.55;
       /* 别让车和箱子叠在同一格里: 箱子被挤出去一点, 车不会被顶住 */
       const sep = (INTEL.touch - d) * 0.5;
+      const keepX = c.x;
+      const keepZ = c.z;
       c.x += nx * sep;
       c.z += nz * sep;
+      /* 弹出方向如果正对掩体, 箱子留在原处, 不能借这一步钻进墙 */
+      if (hitsBarrier(physics, c.x, c.z)) {
+        c.x = keepX;
+        c.z = keepZ;
+      }
 
       if (st.pushCd[i] <= 0) {
         st.pushCd[i] = 0.45;
@@ -216,20 +255,40 @@ export const intelMode = {
     const ux = dx / len;
     const uz = dz / len;
     const along = (p.x - c.x) * ux + (p.z - c.z) * uz;
+    const px = -uz;
+    const pz = ux;
+    const sideDot = (p.x - c.x) * px + (p.z - c.z) * pz;
 
     /*
-     * 站到箱子的背面再顶.
-     *
-     * 目标直接写 基地 会让 AI 从自家那一侧把箱子往回顶. 先判断自己
-     * 在 箱子→基地 这条线的哪一边, 在这一侧就先绕到线的另一侧.
+     * 绕行方向要记住, 不能每帧按 现在在哪一侧 重算.
+     * 车压在 箱子→基地 这条线上时 sideDot 在 0 附近抖, 符号一翻,
+     * 目标点就跳到另一侧; 车于是左右打满来回蹭, 一步也推不到箱子.
+     * 一次选定后一直用到绕到位.
      */
-    if (along > -2) {
-      const px = -uz;
-      const pz = ux;
-      const sgn = (p.x - c.x) * px + (p.z - c.z) * pz >= 0 ? 1 : -1;
-      return { x: c.x + px * 13 * sgn, z: c.z + pz * 13 * sgn, hold: false };
+    if (me.intelSide !== 1 && me.intelSide !== -1) me.intelSide = sideDot >= 0 ? 1 : -1;
+    /*
+     * 绕行 / 推 两态带粘滞: 进了推就别因为刚碰到箱子越过去一点
+     * 立刻回去绕行. 只有明显跑到箱子前方 (along > 2) 才重来.
+     */
+    if (me.intelPhase !== 'push' && along > 2) me.intelPhase = 'flank';
+    if (along <= 2) me.intelPhase = 'push';
+
+    if (me.intelPhase === 'flank') {
+      return {
+        x: c.x - ux * 10 + px * 10 * me.intelSide,
+        z: c.z - uz * 10 + pz * 10 * me.intelSide,
+        hold: false,
+        direct: true,
+      };
     }
-    return { x: base.x, z: base.z, hold: false };
+    /*
+     * 已经站在背面: 目标写 箱子后沿 而不是基地.
+     *
+     * 写基地时 AI 会从箱子旁边开过去, 箱子留在身后, 下一帧又要绕回来,
+     * 于是它在 箱子 与 基地 之间来回跑. 写箱子后沿等于把 推 这件事
+     * 变成持续跟踪: 箱子被顶走, 目标点跟着走, 车就一直贴着箱子推.
+     */
+    return { x: c.x - ux * 2.5, z: c.z - uz * 2.5, hold: false, slow: 5, direct: true };
   },
 
   hud(st, physics) {

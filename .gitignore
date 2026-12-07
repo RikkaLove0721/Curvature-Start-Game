@@ -10,3 +10,10 @@ desktop/exe/
 desktop/out/
 temp/
 *.timestamp-*.mjs
+
+# 公网一键更新用的本地秘密与临时包
+.agents/deploy-token.txt
+.agents/curvature.service
+.agents/deploy-stage/
+.agents/initial-deploy/
+.agents/*.tar.gz

@@ -61,6 +61,36 @@
   }
   #gauge .unit { font-size: 13px; font-weight: 500; opacity: .62; margin-bottom: 7px; letter-spacing: .06em; }
 
+  /*
+   * R 复位的前摇 / 后摇.
+   * 车还躺着的那两秒与扶正后锁操控的两秒都必须看得见 ——
+   * 按下去两秒没反应, 玩家只会以为键坏了.
+   */
+  #flipHud {
+    left: 50%; bottom: 78px; transform: translateX(-50%);
+    width: 238px; display: none;
+    padding: 8px 12px 9px; border-radius: 10px;
+    background: rgba(18,27,36,.78); color: #f2f6fa;
+    box-shadow: 0 6px 18px rgba(8,14,20,.28);
+    backdrop-filter: blur(6px);
+  }
+  #flipHud.on { display: block; }
+  #flipHud .fh-top {
+    display: flex; align-items: baseline; justify-content: space-between;
+    font-size: 12.5px; letter-spacing: .06em;
+  }
+  #flipHud .fh-top b { font-variant-numeric: tabular-nums; color: #ffcf7a; }
+  #flipHud .fh-bar {
+    height: 4px; margin-top: 6px; border-radius: 2px;
+    background: rgba(255,255,255,.18); overflow: hidden;
+  }
+  #flipHud .fh-bar i {
+    display: block; width: 0%; height: 100%; border-radius: 2px;
+    background: #d9a441; transition: width .1s linear;
+  }
+  #flipHud.recover .fh-bar i { background: #5fa8d8; }
+  body.home #flipHud, body.building #flipHud { display: none; }
+
   #hint {
     left: 50%; bottom: 26px; transform: translateX(-50%);
     font-size: 13px; color: #16212b; opacity: .72;
@@ -1276,8 +1306,12 @@
     box-shadow: inset 0 3px 7px rgba(16,26,36,.17), inset 0 -1px 0 rgba(255,255,255,.55);
     overflow-x: auto; overscroll-behavior-x: contain;
     scrollbar-width: none;
+    cursor: grab;
+    user-select: none;
   }
   .sett-slot::-webkit-scrollbar { display: none; }
+  .sett-slot.dragging { cursor: grabbing; }
+  .sett-slot.dragging .chip { cursor: grabbing; }
 
   .chip {
     flex: 0 0 auto; font: inherit; font-size: 12px; letter-spacing: .04em;
@@ -1470,7 +1504,7 @@
     background: rgba(176,58,43,.08); border-radius: 6px; padding: 3px 6px;
   }
 
-  /* ---------------- 多人模式 ---------------- */
+  /* ---------------- 多人游戏 ---------------- */
   /*
    * 一页干三件事: 建房 / 加入 / 进房间.
    * 建房与加入并排成两张卡 (它们是同一层的选择), 房间信息在建房之后才出现,
@@ -1719,8 +1753,13 @@
     <span class="unit">km/h</span>
   </div>
 
+  <div id="flipHud" class="hud">
+    <div class="fh-top"><span id="flipLabel">复位准备</span><b id="flipTime">2.0s</b></div>
+    <div class="fh-bar"><i id="flipFill"></i></div>
+  </div>
+
   <div id="hint" class="hud">
-    <kbd>W S</kbd> 动力轮 &nbsp;·&nbsp; <kbd>A D</kbd> 转向轮 &nbsp;·&nbsp; <kbd>空格</kbd> 刹车 &nbsp;·&nbsp; <kbd>Shift</kbd>/<kbd>1</kbd>-<kbd>9</kbd> 引擎键 = 开火 &nbsp;·&nbsp; <kbd>Q</kbd> 曲率 &nbsp;·&nbsp; <kbd>R</kbd> 原地复位 &nbsp;·&nbsp; 按住<kbd>右键</kbd>环视 &nbsp;·&nbsp; <kbd>M</kbd> 静音
+    <kbd>W S</kbd> 动力轮 &nbsp;·&nbsp; <kbd>A D</kbd> 转向轮 &nbsp;·&nbsp; <kbd>空格</kbd> 刹车 &nbsp;·&nbsp; <kbd>Shift</kbd>/<kbd>1</kbd>-<kbd>9</kbd> 引擎键 = 开火 &nbsp;·&nbsp; <kbd>Q</kbd> 曲率 &nbsp;·&nbsp; <kbd>R</kbd> 原地复位(2+2s) &nbsp;·&nbsp; 按住<kbd>右键</kbd>环视 &nbsp;·&nbsp; <kbd>M</kbd> 静音
   </div>
 
   <!--
@@ -1861,12 +1900,12 @@
     <div class="home-title">
       <img class="logo" src="./src/assets/logo-home.webp" alt="曲率启动 Curvature Start" />
       <!-- 占位: 启动时由 home.js 用 __VERSION__ 覆盖, 这里的字只在脚本跑起来前闪一帧 -->
-      <div class="ver"><span id="homeVer">v0.47.0</span> · <span id="homeTag">死斗 · 歼灭战 · 末日危机 · 玩法模式</span></div>
+      <div class="ver"><span id="homeVer">v0.48.5</span> · <span id="homeTag">死斗 · 歼灭战 · 末日危机 · 玩法模式</span></div>
     </div>
 
     <nav class="home-menu">
       <button data-act="play">单人游戏</button>
-      <button data-act="multi">多人模式<i class="roomdot" id="menuRoomDot"></i></button>
+      <button data-act="multi">多人游戏<i class="roomdot" id="menuRoomDot"></i></button>
       <button data-act="garage">车辆界面</button>
       <button data-act="skin">人物皮肤</button>
       <button data-act="help">游戏帮助</button>
@@ -1880,7 +1919,7 @@
     </div>
 
     <div class="home-credit">
-      <div id="homeCreditVer">Ver. 0.47.0</div>
+      <div id="homeCreditVer">Ver. 0.48.5</div>
       <div id="homeCreditName"></div>
     </div>
   </div>
@@ -1936,8 +1975,8 @@
         <p>在车辆界面可以随时保存当前拼装为一套预设，并给它命名。开局前在主页选好预设，进战场开的就是那台车。</p>
       </section>
       <section>
-        <h3>多人模式</h3>
-        <p>主菜单的<strong>多人模式</strong>里有三件事：<strong>创建房间</strong>、<strong>加入房间</strong>、<strong>联机房间</strong>。</p>
+        <h3>多人游戏</h3>
+        <p>主菜单的<strong>多人游戏</strong>里有三件事：<strong>创建房间</strong>、<strong>加入房间</strong>、<strong>联机房间</strong>。</p>
         <p>创建房间之后，下方会给出<strong>房号</strong>与<strong>联机网址</strong>，两个都能一键复制，发给同一个局域网里的朋友；朋友打开网址、填房号就能进来。桌面版自己就带着房间服务器，点一下就有；网页版要先双击<strong>局域网联机.bat</strong>，再用它打印的网址打开游戏。</p>
         <p class="note">创建或加入之后，<strong>联机房间</strong>才会亮。进去可以换车、换皮肤、加人机，房主点<strong>开始对决</strong>，四个人一起进战场。退回主页不退出房间，主菜单上那一个小圆点就是<strong>还挂着一间房</strong>的意思。</p>
       </section>
@@ -2119,7 +2158,7 @@
   </div>
 
   <!--
-    多人模式: 建房 / 加入 / 进房间.
+    多人游戏: 建房 / 加入 / 进房间.
     建房=把自己这台机器变成房间服务器上的房主 (桌面版里服务器随程序启动, 网页版要手run bat);
     加入=输入四位房号;
     联机房间=已经建房或入房之后才亮, 点进去就是选车与开局的那一页.
@@ -2127,7 +2166,7 @@
   <div id="netPage" class="page">
     <div class="netbox">
       <div class="net-head">
-        <h2>多 人 模 式</h2>
+        <h2>多 人 游 戏</h2>
         <button id="netBack">返回主页</button>
       </div>
       <div id="netStatus" class="netstatus">正在连接房间服务器…</div>

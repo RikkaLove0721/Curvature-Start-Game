@@ -140,6 +140,8 @@ console.log('联机快照');
     x: 0, y: 1, z: 0, ex: 0, ey: 1, ez: 3,
   };
   hostCars[0].shield = { active: true, x: 0, y: 1, z: 0, radius: 2.2 };
+  hostCars[0].uprightPhase = 'windup';
+  hostCars[0].uprightTimer = 1.25;
 
   /* 丧尸: 一只跑, 一只趴在 1 号车上 */
   p.horde.list = [
@@ -195,6 +197,11 @@ console.log('联机快照');
   ok('快照带曲率', s.c[0][20][0] === 0.4);
   ok('快照带护盾', s.c[0][18][0] === 1 && s.c[0][18][4] === 2.2);
   ok('快照带速度', s.c[0][13][0] === 2 && s.c[0][13][2] === 1);
+  ok(
+    '快照带复位阶段',
+    s.c[0][21] === 'windup' && s.c[0][22] === 1.25,
+    `实际 ${s.c[0][21]} / ${s.c[0][22]}`,
+  );
 
   /* 客机 */
   const clientCars = [makeCar('a', 0), makeCar('b', 1, { name: '对手' })];
@@ -240,6 +247,11 @@ console.log('联机快照');
   ok('客机曲率', clientCars[0].curve.charge === 0.4);
   ok('客机护盾', clientCars[0].shield && clientCars[0].shield.radius === 2.2);
   ok('客机速度', clientCars[0].chassis.linvel().x === 2);
+  ok(
+    '客机收到复位阶段',
+    clientCars[0].uprightPhase === 'windup' && clientCars[0].uprightTimer === 1.25,
+    `实际 ${clientCars[0].uprightPhase} / ${clientCars[0].uprightTimer}`,
+  );
 
   /* 炮位开关与仰角从客机发回房主 */
   host.receiveInput({

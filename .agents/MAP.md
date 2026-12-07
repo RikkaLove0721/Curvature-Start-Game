@@ -38,11 +38,11 @@ src/
 | `src/heat.js` | 过热与冷却的三段状态机 (纯函数) | `stepHeat` `canWork` `HEAT_MAX` |
 | `src/smoke.js` | 烟雾场: 雾团的出生 / 胀开 / 消散 / 遮挡度 | `createSmokeField` `emitSmoke` `stepSmoke` `smokeCover` |
 | `src/vehicle-spec.js` | 轮径表, 预设车展开, 炮口与离地高度推导 | `WHEEL` `WHEEL_SIZES` `makeSpec` `WHEEL_HP_SCALE` |
-| `src/arenas.js` | 场地数据: 地形剖面, 出生垫与随机选址, 木桶, 水泥墩, 战壕与装饰 | `ARENAS` `pickSeatSpawns` `spawnsOf` |
+| `src/arenas.js` | 场地数据: 地形剖面, 出生垫与随机选址, 木桶, 水泥墩, 战壕与装饰; `intel` 货运场是无掩体的推箱专用平地 | `ARENAS` `pickSeatSpawns` `spawnsOf` |
 | `src/presets.js` | 蓝图 ↔ 紧凑存档, localStorage 读写; 出战车辆 (一台) 与预设快照的边界 | `packBlueprint` `unpackBlueprint` `loadPresets` `loadDeployed` `saveDeployed` `deployedFromPreset` `sameCells` (`[x,y,z,kind,rot,size?,link?,gun?]`) |
 | `src/clothing.js` | 服装单品表与默认搭配: 13 上装 / 13 下装 / 4 肤色 / 装饰 10 件 (含 无) | `CLOTHING` `DECO` `STYLE_LOOK` `DEFAULT_LOOK` `resolveLook` `decoById` |
 | `src/music.js` | 背景乐谱 (纯数据) | `planStep` `noteFreq` `TOTAL_STEPS` |
-| `src/physics.js` | 物理世界, 车辆工厂, 驾驶控制, 撞击结算, 车毁, 曲率 / 推进器 / 维修的推进, 原地扶正 | `createPhysics` `stepPhysics` `applyControls` `stepRepair` `resetCar` `uprightCar` `wreckCar` |
+| `src/physics.js` | 物理世界, 车辆工厂, 驾驶控制, 撞击结算, 车毁, 曲率 / 推进器 / 维修的推进, 原地扶正 (两秒前摇 + 两秒后摇, 侧倾三十七度即可按 R, 正立有提示) | `createPhysics` `stepPhysics` `applyControls` `stepRepair` `resetCar` `requestUpright` `stepUpright` `uprightCar` `wreckCar` |
 | `src/powertrain.js` | 引擎 / 油箱 / 转向能力的存活账本, 油量, 电磁熄火 | `stepFuel` `engineFactor` `fuelFactor` `steerFactor` `canDrive` |
 | `src/weapons.js` | 开火, 持续武器 (激光/烟雾), 护盾吸收, 弹道射线, 命中与溅射, 弹道透镜, 爆炸 | `updateWeapon` `triggered` `stepProjectiles` `stepBlasts` `stepShield` `aimDirRot` `elevCapOf` `nearestRider` |
 | `src/breakage.js` | 打爆一块 → 关碰撞体 / 重算连通 / 拆碎块 | `breakPart` `retireWheel` |
@@ -51,7 +51,7 @@ src/
 | `src/terrain.js` | 地形剖面与顶点 (物理渲染共用), 海岸战壕下挖 | `buildTerrain` `PROFILES` `COAST_TRENCHES` |
 | `src/rider.js` | 驾驶员的血量, 落座点与受击体积 (躯干球 + 头球) | `createRider` `damageRider` `riderLocalPos` `RIDER_HIT_RADIUS` `RIDER_HEAD_OFFSET` |
 | `src/curvature.js` | 曲率状态机与速度弯曲的纯函数 | `createCurve` `stepCurve` `bendVelocity` `takeStrain` |
-| `src/scene.js` | 战场渲染: 车, 车轮, 驾驶员, 特效 (含 EMP 电弧), 相机, 碎块, 曲率壳 | `GameScene` `CarView` `_syncEmp` |
+| `src/scene.js` | 战场渲染: 车, 车轮, 驾驶员, 特效 (含 EMP 电弧与复位前后摇), 相机, 碎块, 曲率壳 | `GameScene` `CarView` `_syncEmp` |
 | `src/models.js` | 全部程序化建模 (方块 / 炮 / 轮 / 木桶) | `createBlockObject` `createWheelMesh` `createBarrelObject` |
 | `src/textures.js` | 全部程序化贴图 (canvas 现场画) | `tex` `texRepeat` |
 | `src/fx.js` | 一个 Points 装全部粒子的粒子系统 | `ParticleSystem` |
@@ -61,7 +61,7 @@ src/
 | `src/wind.js` | 主页背景的风 (微风 + 随机阵风) 与旗面顶点摆动 | `createWind` `waveCloth` `restCloth` |
 | `src/thumb.js` | 预设俯视缩略图 (纯 canvas) | `planTopDown` `drawTopDown` |
 | `src/audio.js` | WebAudio 合成: 引擎, 炮声, 命中, 爆炸, 音乐调度 | `audio` `enginePitch` `attenuation` |
-| `src/ai.js` | AI 驾驶与开火: 站位规划, 弹道解算 (提前量 / 仰角 / 脱靶米数门限), 三种人格, 三档难度, 失能改行为 | `AIDriver` `solveSlotAim` `solveLaunchTan` `yawOf` `wrapPi` |
+| `src/ai.js` | AI 驾驶与开火: 站位规划, 弹道解算 (提前量 / 仰角 / 脱靶米数门限), 三种人格, 三档难度, 失能改行为; 模式目标的跨岛寻路, `direct` 归零站位, `modeSlow` 限速; 翻车自救与玩家同源, 走 `requestUpright` 的两秒前摇 + 两秒后摇, 落水才用 `resetCar` | `AIDriver` `solveSlotAim` `solveLaunchTan` `yawOf` `wrapPi` |
 | `src/enemy-cars.js` | 12 台 AI 车图鉴与难度叠加 | `compileEnemy` `enemyCarKey` `enemyName` `REFERENCE_CARS` |
 | `src/main.js` | 主循环, 模式切换, HUD, 面板, 临时菜单 | 见文件内 `----------` 分段 |
 | `src/builder.js` | 车库/主页的 3D 建造器: 相机, 放置, 选中, 配对连线 (红=动力组 / 蓝=供弹, 走哪条由选中件决定) | `Builder` `beginPair` `pairTo` `gunLines` |
@@ -78,13 +78,13 @@ src/
 | `src/mode-point.js` | 站点争夺: 三个中场站点, 圈内单方停车充能 (只对 `owner !== side` 的那一方累加), 占下后按秒计分, 无人则衰减; 不生成炮塔 | `POINT` `pointMode` |
 | `src/mode-hunt.js` | 追猎: 抽一名猎人并三强化 (速度 / 防御 / 伤害), 猎人追杀其余人, 猎人倒下由凶手接管 | `HUNT` `huntMode` |
 | `src/mode-redlight.js` | 一二三木头人: 灯序不给文字提示, 红灯车速超限即挨枪并落范围弹, 人机只靠观察别人动没动行动, 冲线判胜 | `REDLIGHT` `redlightMode` |
-| `src/mode-intel.js` | 护送情报箱: 撞箱给冲量并滑行, 顶进非自家基地即判胜, 落水回场中 | `INTEL` `intelMode` |
+| `src/mode-intel.js` | 护送情报箱: 撞箱给冲量并滑行, 顶进非自家基地即判胜, 落水回场中; 箱子挡掩体, 人机绕到箱后持续顶推 | `INTEL` `intelMode` |
 | `src/match.js` | 对局规则机: 计分, 击杀归属, 3 秒复活排程, 同队判据, 收局与全场最佳 | `createMatch` `stepMatch` `sameSide` `teamSuffix` `noteZombieKill` `finish` |
 | `src/horde.js` | 丧尸场: 刷波, 追车, 爬车落点, 撕咬节拍, 中弹与击杀 (纯数据) | `HORDE` `createHorde` `stepHorde` `hurtZombie` `nearestZombie` `zombieWorld` |
 | `src/bombard.js` | 轰炸排程: 预警 / 落弹的时间轴与场地内落点 | `BOMBARD` `createBombard` `stepBombard` `strikeProgress` |
 | `src/net.js` | 局域网房间客户端 (WebSocket): 建房 / 加入 / 座位 / 事件 | `Net` |
-| `src/net-battle.js` | 联机对局同步: 房主快照, 客机影子车插值, 规则机 / 丧尸 / 轰炸 / 世界物 / 损伤油弹 / 曲率 / 护盾, 命中与维修事件转发, 客机炮位回写 | `NetBattle` |
-| `src/room.js` | 房间卡: 三栏设置, 角色卡, 人机增删与随机配装, 联机大厅 | `createRoom` `PALETTES` `paintSpec` |
+| `src/net-battle.js` | 联机对局同步: 房主快照, 客机影子车插值, 规则机 / 丧尸 / 轰炸 / 世界物 / 损伤油弹 / 曲率 / 护盾 / 复位阶段, 命中与维修事件转发, 客机炮位回写 | `NetBattle` |
+| `src/room.js` | 房间卡: 三栏设置 (长槽可按住拖动横滚), 角色卡, 人机增删与随机配装, 联机大厅 | `createRoom` `enableSlotDrag` `PALETTES` `paintSpec` |
 | `server/lan-server.mjs` | 零依赖 Node 房间服务器: 单文件产物 + WebSocket 转发 + 局域网地址 | `start` |
 | `src/input.js` | 键盘 / 鼠标 → 一帧输入 (含引擎按键组) | `Input` |
 | `index.html` | 全部样式与 DOM 骨架 | `@file` 头在 `<head>` 里 |
@@ -109,7 +109,7 @@ src/
 | 玩法模式 (炸弹车 / 碰碰 / 核心 / 缩圈 / 站点 / 追猎 / 木头人 / 情报箱) | `rules.js` → `modes.js` → `mode-*.js` → `physics.js` → `main.js` | `timed` `respawn` `net` `arena` 四个字段; `createModeState` `stepMode` `onModeImpact`; `physics.util` `stepMode` 调用点; `modeHud` `modeRows` 接线 |
 | 模式自带的场地 | `rules.js` → `arenas.js` → `main.js` → `room.js` | 模式条目的 `arena`; `spawnLine` 固定出生线; `startBattle` 的 `modeDef.arena || conf.arena`; 房间卡的地图锁 |
 | 模式的物理能力 | `physics.js` | `physics.util` 的 `damageAround` `hurtRider` `sameSide` `event`; `hurtRiderAt` 的 `ignoreProtect` |
-| 模式的 AI 站位 | `ai.js` | `self.modeGoto` 覆盖链, `modeHold` 控速 |
+| 模式的 AI 站位 | `ai.js` | `self.modeGoto` 覆盖链, `modeHold` / `modeSlow` 控速, `direct` 归零 keep |
 | 丧尸 / 末日危机 | `horde.js` → `physics.js` → `zombie.js` → `scene.js` | `HORDE` `stepHorde` `stepHordeDamage`; `createZombieModel` `poseZombie`; `_syncZombies` |
 | 轰炸区 | `bombard.js` → `physics.js` → `scene.js` | `BOMBARD` `stepBombard` `stepBombardDamage`; `_syncBombard` |
 | 组队 / 四队 | `rules.js` → `match.js` → `weapons.js` | `TEAMS` `autoTeam`; `sameSide` `teamSuffix` |

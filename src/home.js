@@ -3,7 +3,7 @@
  * 主页与分页面板.
  *
  * 这一层只做 界面与状态, 不碰渲染与物理:
- * - 主页六个入口: 单人游戏 / 多人模式 / 车辆界面 / 人物皮肤 / 游戏帮助 / 个人界面;
+ * - 主页六个入口: 单人游戏 / 多人游戏 / 车辆界面 / 人物皮肤 / 游戏帮助 / 个人界面;
  * - 出战车辆 (一台, 随便改都落在它身上) 与预设快照的 载入 / 存为 / 覆盖 / 删除;
  * - 三段皮肤换色 (人物模型在 character.js, 这里只负责色板与生效).
  *
@@ -174,7 +174,7 @@ function dropLegacyKeys() {
 export function createHome(opts) {
   const {
     onPlay,          /* 出战: 带着选中的预设进战场 */
-    onMulti,         /* 多人模式: 建房 / 加入 / 进房间 */
+    onMulti,         /* 多人游戏: 建房 / 加入 / 进房间 */
     onGarage,        /* 进入车辆界面 (收起主页, 露出建造器) */
     onApplySkin,     /* 皮肤改了, 把三段色应用到人物 */
     onPageOpen,      /* 打开了某个分页, 用来把背景相机运到对应特写 */
@@ -1373,7 +1373,7 @@ export function createHome(opts) {
         closePages();
         if (onPlay) onPlay();
       } else if (act === 'multi') {
-        /* 多人模式: 关掉其它面板, 交给 main 打开 建房 / 加入 那一页 */
+        /* 多人游戏: 关掉其它面板, 交给 main 打开 建房 / 加入 那一页 */
         closePages();
         if (onMulti) onMulti();
       } else if (act === 'garage') {

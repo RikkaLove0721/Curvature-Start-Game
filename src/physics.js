@@ -46,6 +46,11 @@ import {
 } from './powertrain.js';
 
 const IDLE = { steer: 0, throttle: 0, brake: false, fire: false, boost: false };
+/*
+ * 原地复位的前摇 / 后摇期间用的输入: 方向与油门归零, 刹车踩死, 不开火.
+ * 单独一份而不是改调用方的 input, 因为 AI 与联机客机的输入对象不归这里所有.
+ */
+const RESET_LOCK = Object.freeze({ steer: 0, throttle: 0, brake: true, fire: false, boost: false, curve: false });
 const IMPACT_COOLDOWN = 0.35;
 
 /*
@@ -1629,6 +1634,8 @@ export function resetCar(car) {
   car.chassis.setAngvel({ x: 0, y: 0, z: 0 }, true);
   car.stalled = 0;
   car.flipTimer = 0;
+  car.uprightPhase = '';
+  car.uprightTimer = 0;
   if (car.weapon) car.weapon.cool = 0;
   /*
    * 复位只给一份 救援油, 不是满箱.
@@ -1682,6 +1689,66 @@ export function uprightCar(car, physics) {
 }
 
 /*
+ * 按 R 的入口. 只登记 前摇开始, 不立刻扶正 —— 扶正发生在 stepUpright
+ * 跑满 CONFIG.reset.windup 之后. 车没翻或已经炸掉时不动作,
+ * 复位已经在走时也不重开计时 (连按 R 不能把前摇刷掉).
+ */
+export function requestUpright(car, physics) {
+  void physics;
+  if (!car || !car.chassis) return false;
+  if (car.wrecked || car.blown || car.uprightPhase) return false;
+  if (upYOf(car.chassis.rotation()) >= CONFIG.reset.upY) return false;
+  car.uprightPhase = 'windup';
+  car.uprightTimer = CONFIG.reset.windup;
+  return true;
+}
+
+function cancelUpright(car) {
+  car.uprightPhase = '';
+  car.uprightTimer = 0;
+}
+
+/*
+ * 原地复位的前摇 / 后摇.
+ *
+ * 前摇: 车还躺着, 只能等. 后摇: 已经扶正, 但方向 / 油门 / 开火全锁.
+ * 两段都算 活靶子时间, 于是气炮把车打翻之后有四秒窗口补刀,
+ * 而不是一秒之后对方又站起来接着跑.
+ *
+ * 前摇里自己正过来就取消: 玩家不需要为一次没发生的扶正继续付后摇.
+ * 后摇里又被打翻也取消: 这次复位已经失败, 想再起来得重新按 R.
+ */
+export function stepUpright(car, physics, dt) {
+  if (!car || !car.uprightPhase) return;
+  if (car.wrecked || car.blown) {
+    cancelUpright(car);
+    return;
+  }
+  const up = upYOf(car.chassis.rotation());
+  if (car.uprightPhase === 'windup') {
+    if (up >= CONFIG.reset.upY) {
+      cancelUpright(car);
+      return;
+    }
+    car.uprightTimer -= dt;
+    if (car.uprightTimer > 0) return;
+    if (!uprightCar(car, physics)) {
+      cancelUpright(car);
+      return;
+    }
+    car.uprightPhase = 'recover';
+    car.uprightTimer = CONFIG.reset.recover;
+    return;
+  }
+  if (up < CONFIG.reset.levelY) {
+    cancelUpright(car);
+    return;
+  }
+  car.uprightTimer -= dt;
+  if (car.uprightTimer <= 0) cancelUpright(car);
+}
+
+/*
  * 固定步长推进一次. 先更新各车控制, 再积分, 最后收集撞击.
  * 返回本步内发生的撞击列表, 供表现层消费.
  */
@@ -1692,7 +1759,10 @@ export function stepPhysics(physics, inputs = []) {
   physics.clock = (physics.clock || 0) + dt;
 
   cars.forEach((car, i) => {
-    const input = inputs[i] || IDLE;
+    const raw = inputs[i] || IDLE;
+    /* 前摇 / 后摇先推进: 它决定这一帧能不能给油, 转向与开火 */
+    stepUpright(car, physics, dt);
+    const input = car.uprightPhase ? RESET_LOCK : raw;
     /* 电磁脉冲倒数: 它管着 炮能不能响 与 车能不能动 两件事 */
     if (car.empTimer > 0) car.empTimer = Math.max(0, car.empTimer - dt);
     /* 曲率状态先推进: 下面 applyControls 要靠 curve.active 决定弯曲与转向 */

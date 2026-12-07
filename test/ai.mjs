@@ -418,6 +418,44 @@ function fight(p, ai, steps, opts = {}) {
   if (!(shots > 0)) problems.push('侧前方目标一发都没打');
 }
 
+/* ---------- J. 人机翻车复位与玩家同一条路径 ---------- */
+{
+  line('\n=== J. 人机翻车复位 ===');
+  /*
+   * 旧版人机翻够 1.8 秒直接 resetCar: 回出生点, 顺手补到四分之一箱油.
+   * 同一次翻车, 玩家要原地等两秒前摇再等两秒后摇, 人机却瞬移回满血出生点,
+   * 这条捷径必须堵掉.
+   *
+   * 现在人机先挣扎 1.8 秒, 再 requestUpright: 位置原地, 油量不动,
+   * 扶正后仍有后摇. 判据看三件事: 没回出生点, 车真的正过来, 进入了后摇.
+   */
+  const p = arena('normal');
+  const ai = new AIDriver(p.enemy, p.player, { personality: 'skirmisher', difficulty: 'normal' });
+  for (let i = 0; i < 30; i++) stepPhysics(p, [IDLE, ai.update(DT)]);
+
+  const car = p.enemy;
+  const e = car.chassis.translation();
+  car.chassis.setTranslation({ x: e.x + 12, y: e.y, z: e.z + 3 }, true);
+  car.chassis.setLinvel({ x: 0, y: 0, z: 0 }, true);
+
+  const before = car.chassis.translation();
+  car.chassis.setRotation({ x: 1, y: 0, z: 0, w: 0 }, true);
+
+  /* 1.8 秒挣扎 + 2.0 秒前摇, 再跑 0.4 秒落到后摇里 */
+  for (let i = 0; i < 252; i++) stepPhysics(p, [IDLE, ai.update(DT)]);
+
+  const after = car.chassis.translation();
+  const moved = Math.hypot(after.x - before.x, after.z - before.z);
+  const up = upOf(car.chassis.rotation());
+  line(`  复位后 up=${up.toFixed(3)}  位移 ${moved.toFixed(2)}m  阶段 ${car.uprightPhase}`);
+
+  if (moved > 0.6) problems.push(`人机复位把人机传送走了 ${moved.toFixed(2)}m`);
+  if (up < 0.9) problems.push(`人机复位之后车没有正过来 (up ${up.toFixed(2)})`);
+  if (car.uprightPhase !== 'recover') {
+    problems.push(`人机复位没有走完后摇 (阶段 ${car.uprightPhase || '空'})`);
+  }
+}
+
 /* ---------- 结论 ---------- */
 line('\n=== 结论 ===');
 if (problems.length === 0) {

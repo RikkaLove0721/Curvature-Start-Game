@@ -17,6 +17,19 @@
 const CODE_LEN = 4;
 
 /*
+ * 页面所在的路径前缀.
+ *
+ * 直接开根路径时是空串; 挂在 /game1/ 下时是 /game1.
+ * 不带尾斜杠的 /game1 不能靠这里猜, 由反向代理先 301 到 /game1/.
+ */
+function pathBase() {
+  const p = location.pathname || '/';
+  if (p.endsWith('/')) return p.replace(/\/+$/, '');
+  const cut = p.lastIndexOf('/');
+  return cut > 0 ? p.slice(0, cut) : '';
+}
+
+/*
  * 座位号与消息类型.
  *
  * 服务器只认 'hi' / 'create' / 'join' / 'leave' / 'm' 五种;
@@ -66,7 +79,7 @@ export class Net {
 
   url() {
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    return `${proto}//${location.host}/ws`;
+    return `${proto}//${location.host}${pathBase()}/ws`;
   }
 
   connect() {
@@ -124,12 +137,12 @@ export class Net {
     if (!this.supported || typeof fetch !== 'function') return;
     this.lanLoading = true;
     const done = (list) => {
-      this.lanUrls = list && list.length ? list : [location.origin];
+      this.lanUrls = list && list.length ? list : [`${location.origin}${pathBase()}/`];
       this.lanLoading = false;
       this.emit('lan', this.lanUrls);
     };
     try {
-      fetch(`${location.origin}/api/lanip`, { cache: 'no-store' })
+      fetch(`${location.origin}${pathBase()}/api/lanip`, { cache: 'no-store' })
         .then((r) => (r.ok ? r.json() : Promise.reject(new Error('bad'))))
         .then((j) => {
           const port = j && j.port;
